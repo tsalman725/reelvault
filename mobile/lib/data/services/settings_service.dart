@@ -4,6 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SettingsService {
   static const String _themeModeKey = 'reelvault_theme_mode';
   static const String _serverUrlKey = 'reelvault_server_url';
+  static const String defaultServerUrl = String.fromEnvironment(
+    'DEFAULT_SERVER_URL',
+    defaultValue: '',
+  );
 
   Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
@@ -27,7 +31,9 @@ class SettingsService {
 
   Future<String> loadServerUrl() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_serverUrlKey) ?? '';
+    final saved = prefs.getString(_serverUrlKey)?.trim() ?? '';
+    if (saved.isNotEmpty) return saved;
+    return normalizeBaseUrl(defaultServerUrl);
   }
 
   Future<void> saveServerUrl(String url) async {

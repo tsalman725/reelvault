@@ -54,7 +54,9 @@ jobs:
 
       - name: Build release APK (arm64-v8a)
         working-directory: mobile
-        run: flutter build apk --release --target-platform android-arm64
+        env:
+          DEFAULT_SERVER_URL: ${{ secrets.REELVAULT_SERVER_URL }}
+        run: flutter build apk --release --target-platform android-arm64 --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
