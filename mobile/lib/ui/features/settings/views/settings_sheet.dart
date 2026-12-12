@@ -71,75 +71,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 ),
                 const SizedBox(height: 20),
                 Text(
-                  'Cloud Backend Server',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: _serverController,
-                          keyboardType: TextInputType.url,
-                          decoration: const InputDecoration(
-                            labelText: 'Backend URL',
-                            hintText: 'https://reelvault-api.onrender.com',
-                            prefixIcon: Icon(Icons.cloud_outlined),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Enter your free Render backend URL so ReelVault works 24/7 even when your PC is off.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.icon(
-                          onPressed: widget.viewModel.isTestingServer
-                              ? null
-                              : () => widget.viewModel.saveAndTestServerUrl(
-                                    _serverController.text,
-                                  ),
-                          icon: widget.viewModel.isTestingServer
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.check_circle_outline_rounded),
-                          label: Text(
-                            widget.viewModel.isTestingServer
-                                ? 'Connecting...'
-                                : 'Save & Test Connection',
-                          ),
-                        ),
-                        if (widget.viewModel.serverStatusMessage != null) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            widget.viewModel.serverStatusMessage!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: widget.viewModel.serverConnected
-                                  ? const Color(0xFF34D399)
-                                  : colorScheme.error,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text(
                   'Appearance',
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
@@ -172,6 +103,77 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       setState(() => _selectedMode = next);
                       widget.onThemeModeChanged(next);
                     },
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: ExpansionTile(
+                    initiallyExpanded: widget.viewModel.serverUrl.isEmpty,
+                    leading: const Icon(Icons.tune_rounded),
+                    title: const Text(
+                      'Advanced',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      widget.viewModel.serverUrl.isEmpty
+                          ? 'Backend server not set'
+                          : 'Custom backend server configuration',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: [
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _serverController,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'Backend Server URL',
+                          hintText: 'https://your-space.hf.space',
+                          prefixIcon: Icon(Icons.cloud_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: widget.viewModel.isTestingServer
+                            ? null
+                            : () => widget.viewModel.saveAndTestServerUrl(
+                                  _serverController.text,
+                                ),
+                        icon: widget.viewModel.isTestingServer
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_circle_outline_rounded),
+                        label: Text(
+                          widget.viewModel.isTestingServer
+                              ? 'Connecting...'
+                              : 'Save & Test Connection',
+                        ),
+                      ),
+                      if (widget.viewModel.serverStatusMessage != null) ...[
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            widget.viewModel.serverStatusMessage!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: widget.viewModel.serverConnected
+                                  ? const Color(0xFF34D399)
+                                  : colorScheme.error,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],

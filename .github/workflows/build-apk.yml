@@ -38,6 +38,7 @@ jobs:
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/reelvault/reelvault
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/reelvault/reelvault/MainActivity.kt
+          cp -r android_overrides/res/* android/app/src/main/res/
           python3 android_overrides/patch_gradle.py android/app
 
       - name: Install Flutter dependencies

@@ -1,12 +1,14 @@
 enum ReelPlatform {
   facebook,
   instagram,
+  youtube,
   unknown;
 
   String get displayName => switch (this) {
         ReelPlatform.facebook => 'Facebook',
         ReelPlatform.instagram => 'Instagram',
-        ReelPlatform.unknown => 'Reel',
+        ReelPlatform.youtube => 'YouTube Shorts',
+        ReelPlatform.unknown => 'Media',
       };
 
   static ReelPlatform fromString(String? value) {
@@ -17,8 +19,28 @@ enum ReelPlatform {
     if (normalized.contains('instagram') || normalized.contains('instagr')) {
       return ReelPlatform.instagram;
     }
+    if (normalized.contains('youtube') || normalized.contains('youtu.be')) {
+      return ReelPlatform.youtube;
+    }
     return ReelPlatform.unknown;
   }
+}
+
+enum DownloadOption {
+  p1080(label: '1080p HD', maxHeight: 1080, isAudio: false),
+  p720(label: '720p HD', maxHeight: 720, isAudio: false),
+  p480(label: '480p SD', maxHeight: 480, isAudio: false),
+  mp3(label: 'MP3 Audio', maxHeight: 0, isAudio: true);
+
+  const DownloadOption({
+    required this.label,
+    required this.maxHeight,
+    required this.isAudio,
+  });
+
+  final String label;
+  final int maxHeight;
+  final bool isAudio;
 }
 
 class ReelMetadata {
@@ -58,7 +80,7 @@ class ReelMetadata {
       platform: ReelPlatform.fromString(rawPlatform),
       title: ((json['title'] as String?)?.trim().isNotEmpty ?? false)
           ? (json['title'] as String).trim()
-          : 'Untitled Reel',
+          : 'Untitled Clip',
       uploader: ((json['uploader'] as String?)?.trim().isNotEmpty ?? false)
           ? (json['uploader'] as String).trim()
           : 'Unknown Creator',
@@ -111,8 +133,6 @@ class ReelMetadata {
     return 'Best up to 1080p';
   }
 
-  /// Extracts the first supported Facebook or Instagram URL from arbitrary
-  /// pasted or Android-shared text (which often includes captions).
   static String? extractSupportedUrl(String rawText) {
     final urlPattern = RegExp(r'https?://[^\s]+', caseSensitive: false);
     final matches = urlPattern.allMatches(rawText);
@@ -136,6 +156,8 @@ class ReelMetadata {
       'fb.com',
       'instagram.com',
       'instagr.am',
+      'youtube.com',
+      'youtu.be',
     ];
     for (final domain in allowedDomains) {
       if (normalized == domain || normalized.endsWith('.$domain')) {

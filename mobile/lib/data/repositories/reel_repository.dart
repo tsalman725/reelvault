@@ -1,8 +1,9 @@
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
+import '../../domain/models/download_history_item.dart';
 import '../../domain/models/reel_metadata.dart';
-import '../services/gallery_saver_service.dart';
+import '../services/download_history_service.dart';
 import '../services/reel_extractor_service.dart';
 import '../services/settings_service.dart';
 
@@ -12,22 +13,29 @@ abstract class ReelRepository {
   Future<void> saveServerUrl(String url);
   Future<ServerHealth> testServerConnection(String baseUrl);
   Future<ReelMetadata> fetchReelPreview(String url);
-  Future<void> downloadAndSaveToGallery(String url, {int maxHeight = 1080});
-  Future<void> downloadAudioToMusic(String url);
+  Future<DownloadHistoryItem> downloadMedia({
+    required ReelMetadata metadata,
+    required DownloadOption option,
+  });
+  Future<List<DownloadHistoryItem>> loadHistory();
+  Future<void> saveHistory(List<DownloadHistoryItem> items);
+  Future<void> openMedia(DownloadHistoryItem item);
+  Future<void> shareMedia(DownloadHistoryItem item);
+  Future<void> deleteMedia(DownloadHistoryItem item);
 }
 
 class DefaultReelRepository implements ReelRepository {
   DefaultReelRepository({
     required ReelExtractorService extractorService,
-    required GallerySaverService gallerySaverService,
     required SettingsService settingsService,
+    required DownloadHistoryService historyService,
   })  : _extractorService = extractorService,
-        _gallerySaverService = gallerySaverService,
-        _settingsService = settingsService;
+        _settingsService = settingsService,
+        _historyService = historyService;
 
   final ReelExtractorService _extractorService;
-  final GallerySaverService _gallerySaverService;
   final SettingsService _settingsService;
+  final DownloadHistoryService _historyService;
 
   @override
   Stream<DownloadProgressEvent> get progressStream =>
@@ -52,34 +60,57 @@ class DefaultReelRepository implements ReelRepository {
   }
 
   @override
-  Future<void> downloadAndSaveToGallery(
-    String url, {
-    int maxHeight = 1080,
+  Future<DownloadHistoryItem> downloadMedia({
+    required ReelMetadata metadata,
+    required DownloadOption option,
   }) async {
     final baseUrl = await _settingsService.loadServerUrl();
     final workDir = await _prepareWorkDir();
-    final filePath = await _extractorService.downloadReel(
+    final tempPath = await _extractorService.downloadReel(
       baseUrl: baseUrl,
-      url: url,
+      url: metadata.sourceUrl,
       outputDir: workDir.path,
-      maxHeight: maxHeight,
-      audioOnly: false,
+      maxHeight: option.isAudio ? 1080 : option.maxHeight,
+      audioOnly: option.isAudio,
     );
-    await _gallerySaverService.saveVideoToGallery(filePath);
+
+    final mediaUri = await _extractorService.saveMediaToDevice(
+      tempFilePath: tempPath,
+      isAudio: option.isAudio,
+    );
+
+    return DownloadHistoryItem(
+      id: '${DateTime.now().millisecondsSinceEpoch}_${metadata.id}',
+      title: metadata.title,
+      uploader: metadata.uploader,
+      platform: metadata.platform,
+      qualityLabel: option.label,
+      isAudio: option.isAudio,
+      mediaUri: mediaUri,
+      thumbnailUrl: metadata.thumbnailUrl,
+      downloadedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   @override
-  Future<void> downloadAudioToMusic(String url) async {
-    final baseUrl = await _settingsService.loadServerUrl();
-    final workDir = await _prepareWorkDir();
-    final filePath = await _extractorService.downloadReel(
-      baseUrl: baseUrl,
-      url: url,
-      outputDir: workDir.path,
-      audioOnly: true,
-    );
-    await _extractorService.saveAudioToMusicFolder(filePath);
-  }
+  Future<List<DownloadHistoryItem>> loadHistory() =>
+      _historyService.loadHistory();
+
+  @override
+  Future<void> saveHistory(List<DownloadHistoryItem> items) =>
+      _historyService.saveHistory(items);
+
+  @override
+  Future<void> openMedia(DownloadHistoryItem item) =>
+      _extractorService.openMedia(item.mediaUri, item.mimeType);
+
+  @override
+  Future<void> shareMedia(DownloadHistoryItem item) =>
+      _extractorService.shareMedia(item.mediaUri, item.mimeType);
+
+  @override
+  Future<void> deleteMedia(DownloadHistoryItem item) =>
+      _extractorService.deleteMedia(item.mediaUri);
 
   Future<Directory> _prepareWorkDir() async {
     final tempDir = await getTemporaryDirectory();

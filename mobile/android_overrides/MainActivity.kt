@@ -2,6 +2,7 @@ package com.reelvault.reelvault
 
 import android.content.ContentValues
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -54,24 +55,87 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "saveAudioToMusic" -> {
+                    "saveMedia" -> {
                         val sourcePath = call.argument<String>("sourcePath")
                         val displayName = call.argument<String>("displayName")
+                        val isAudio = call.argument<Boolean>("isAudio") ?: false
                         if (sourcePath.isNullOrBlank() || displayName.isNullOrBlank()) {
                             result.error("INVALID_ARGS", "sourcePath and displayName are required.", null)
                             return@setMethodCallHandler
                         }
                         executor.execute {
                             try {
-                                saveAudioToMediaStore(File(sourcePath), displayName)
-                                mainHandler.post { result.success(true) }
+                                val contentUri = saveToMediaStore(File(sourcePath), displayName, isAudio)
+                                mainHandler.post { result.success(contentUri) }
                             } catch (e: Throwable) {
                                 mainHandler.post {
-                                    result.error("SAVE_AUDIO_FAILED", e.message ?: "Failed to save MP3.", null)
+                                    result.error("SAVE_FAILED", e.message ?: "Failed to save media.", null)
                                 }
                             }
                         }
                     }
+
+                    "openMedia" -> {
+                        val uriString = call.argument<String>("uri")
+                        val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
+                        if (uriString.isNullOrBlank()) {
+                            result.error("INVALID_URI", "Media URI is required.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val uri = Uri.parse(uriString)
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mimeType)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(Intent.createChooser(intent, "Open with"))
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            result.error("OPEN_FAILED", e.message ?: "Could not open file.", null)
+                        }
+                    }
+
+                    "shareMedia" -> {
+                        val uriString = call.argument<String>("uri")
+                        val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
+                        if (uriString.isNullOrBlank()) {
+                            result.error("INVALID_URI", "Media URI is required.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val uri = Uri.parse(uriString)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = mimeType
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(intent, "Share via"))
+                            result.success(true)
+                        } catch (e: Throwable) {
+                            result.error("SHARE_FAILED", e.message ?: "Could not share file.", null)
+                        }
+                    }
+
+                    "deleteMedia" -> {
+                        val uriString = call.argument<String>("uri")
+                        if (uriString.isNullOrBlank()) {
+                            result.success(true)
+                            return@setMethodCallHandler
+                        }
+                        executor.execute {
+                            runCatching {
+                                val uri = Uri.parse(uriString)
+                                if (uri.scheme == "content") {
+                                    applicationContext.contentResolver.delete(uri, null, null)
+                                } else {
+                                    File(uri.path ?: uriString).delete()
+                                }
+                            }
+                            mainHandler.post { result.success(true) }
+                        }
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -92,37 +156,52 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun saveAudioToMediaStore(sourceFile: File, displayName: String) {
+    private fun saveToMediaStore(sourceFile: File, displayName: String, isAudio: Boolean): String {
         if (!sourceFile.exists()) {
-            throw IllegalStateException("Audio file not found.")
+            throw IllegalStateException("Downloaded file not found.")
         }
+        val mimeType = if (isAudio) "audio/mpeg" else "video/mp4"
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = if (isAudio) {
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
+            val relativePath = if (isAudio) {
+                "${Environment.DIRECTORY_MUSIC}/ReelVault"
+            } else {
+                "${Environment.DIRECTORY_MOVIES}/ReelVault"
+            }
             val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/ReelVault")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = applicationContext.contentResolver
-            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                ?: throw IllegalStateException("Could not create audio file in Music/ReelVault.")
+            val uri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("Could not create media entry in $relativePath.")
 
             resolver.openOutputStream(uri)?.use { out ->
                 FileInputStream(sourceFile).use { input ->
                     input.copyTo(out)
                 }
-            } ?: throw IllegalStateException("Could not write audio file.")
+            } ?: throw IllegalStateException("Could not write downloaded file.")
 
             values.clear()
-            values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
+            return uri.toString()
         } else {
-            val musicDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                "ReelVault"
+            val baseDir = Environment.getExternalStoragePublicDirectory(
+                if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
             )
-            if (!musicDir.exists()) musicDir.mkdirs()
-            sourceFile.copyTo(File(musicDir, displayName), overwrite = true)
+            val destDir = File(baseDir, "ReelVault")
+            if (!destDir.exists()) destDir.mkdirs()
+            val destFile = File(destDir, displayName)
+            sourceFile.copyTo(destFile, overwrite = true)
+            return Uri.fromFile(destFile).toString()
         }
     }
 

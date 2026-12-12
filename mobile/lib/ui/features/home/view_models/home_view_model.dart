@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/reel_repository.dart';
 import '../../../../data/services/reel_extractor_service.dart';
+import '../../../../domain/models/download_history_item.dart';
 import '../../../../domain/models/reel_metadata.dart';
 
 enum HomeStatus {
@@ -21,7 +22,7 @@ class HomeViewModel extends ChangeNotifier {
       _onProgressEvent,
       onError: (_) {},
     );
-    loadServerConfig();
+    _initialize();
   }
 
   final ReelRepository _repository;
@@ -35,6 +36,9 @@ class HomeViewModel extends ChangeNotifier {
 
   ReelMetadata? _preview;
   ReelMetadata? get preview => _preview;
+
+  DownloadOption _selectedOption = DownloadOption.p1080;
+  DownloadOption get selectedOption => _selectedOption;
 
   double? _downloadProgress;
   double? get downloadProgress => _downloadProgress;
@@ -60,9 +64,23 @@ class HomeViewModel extends ChangeNotifier {
   String? _serverStatusMessage;
   String? get serverStatusMessage => _serverStatusMessage;
 
+  List<DownloadHistoryItem> _history = const [];
+  List<DownloadHistoryItem> get history => _history;
+
+  String? _detectedClipboardUrl;
+  String? get detectedClipboardUrl => _detectedClipboardUrl;
+
+  String? _dismissedClipboardUrl;
+
   bool get isBusy =>
       _status == HomeStatus.fetchingPreview ||
       _status == HomeStatus.downloading;
+
+  Future<void> _initialize() async {
+    _serverUrl = await _repository.getServerUrl();
+    _history = await _repository.loadHistory();
+    notifyListeners();
+  }
 
   void _onProgressEvent(DownloadProgressEvent event) {
     if (_status != HomeStatus.downloading) return;
@@ -71,9 +89,34 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadServerConfig() async {
-    _serverUrl = await _repository.getServerUrl();
+  void selectDownloadOption(DownloadOption option) {
+    _selectedOption = option;
     notifyListeners();
+  }
+
+  void inspectClipboardText(String? rawClipboard) {
+    if (rawClipboard == null || rawClipboard.trim().isEmpty) return;
+    final extracted = ReelMetadata.extractSupportedUrl(rawClipboard);
+    if (extracted == null) return;
+    if (extracted == _inputUrl || extracted == _dismissedClipboardUrl) return;
+    _detectedClipboardUrl = extracted;
+    notifyListeners();
+  }
+
+  void dismissClipboardBanner() {
+    _dismissedClipboardUrl = _detectedClipboardUrl;
+    _detectedClipboardUrl = null;
+    notifyListeners();
+  }
+
+  Future<void> acceptClipboardUrl() async {
+    final url = _detectedClipboardUrl;
+    if (url == null) return;
+    _dismissedClipboardUrl = url;
+    _detectedClipboardUrl = null;
+    _inputUrl = url;
+    notifyListeners();
+    await fetchPreview();
   }
 
   Future<bool> saveAndTestServerUrl(String url) async {
@@ -126,11 +169,13 @@ class HomeViewModel extends ChangeNotifier {
     final extracted = ReelMetadata.extractSupportedUrl(sharedText);
     if (extracted == null) {
       _errorMessage =
-          'No public Facebook or Instagram Reel link found in shared text.';
+          'No supported Facebook, Instagram, or YouTube Shorts link found.';
       _status = HomeStatus.error;
       notifyListeners();
       return;
     }
+    _detectedClipboardUrl = null;
+    _dismissedClipboardUrl = extracted;
     _inputUrl = extracted;
     notifyListeners();
     await fetchPreview();
@@ -140,13 +185,15 @@ class HomeViewModel extends ChangeNotifier {
     final extractedUrl = ReelMetadata.extractSupportedUrl(_inputUrl);
     if (extractedUrl == null) {
       _errorMessage =
-          'Please paste a valid public Facebook or Instagram Reel link.';
+          'Please paste a valid Facebook, Instagram Reel/Story, or YouTube Shorts link.';
       _status = HomeStatus.error;
       notifyListeners();
       return;
     }
 
     _inputUrl = extractedUrl;
+    _dismissedClipboardUrl = extractedUrl;
+    _detectedClipboardUrl = null;
     _errorMessage = null;
     _successMessage = null;
     _preview = null;
@@ -165,11 +212,10 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> downloadCurrentReel() async {
-    final targetUrl =
-        _preview?.sourceUrl ?? ReelMetadata.extractSupportedUrl(_inputUrl);
-    if (targetUrl == null) {
-      _errorMessage = 'Fetch a Reel preview before downloading.';
+  Future<void> downloadSelected() async {
+    final currentPreview = _preview;
+    if (currentPreview == null) {
+      _errorMessage = 'Fetch a preview before downloading.';
       _status = HomeStatus.error;
       notifyListeners();
       return;
@@ -178,15 +224,25 @@ class HomeViewModel extends ChangeNotifier {
     _errorMessage = null;
     _successMessage = null;
     _downloadProgress = null;
-    _progressLabel = 'Preparing 1080p stream...';
+    _progressLabel = _selectedOption.isAudio
+        ? 'Extracting MP3 audio...'
+        : 'Preparing ${_selectedOption.label} video...';
     _status = HomeStatus.downloading;
     notifyListeners();
 
     try {
-      await _repository.downloadAndSaveToGallery(targetUrl, maxHeight: 1080);
+      final historyItem = await _repository.downloadMedia(
+        metadata: currentPreview,
+        option: _selectedOption,
+      );
+      _history = [historyItem, ..._history];
+      await _repository.saveHistory(_history);
+
       _downloadProgress = 1.0;
-      _progressLabel = 'Saved to Gallery!';
-      _successMessage = 'Saved video to Gallery (Movies/ReelVault)';
+      _progressLabel = 'Saved!';
+      _successMessage = _selectedOption.isAudio
+          ? 'Saved MP3 audio to Music/ReelVault'
+          : 'Saved ${_selectedOption.label} video to Gallery (Movies/ReelVault)';
       _status = HomeStatus.saved;
     } catch (e) {
       _errorMessage = _cleanError(e);
@@ -195,33 +251,28 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> downloadCurrentAudio() async {
-    final targetUrl =
-        _preview?.sourceUrl ?? ReelMetadata.extractSupportedUrl(_inputUrl);
-    if (targetUrl == null) {
-      _errorMessage = 'Fetch a Reel preview before downloading audio.';
-      _status = HomeStatus.error;
-      notifyListeners();
-      return;
-    }
-
-    _errorMessage = null;
-    _successMessage = null;
-    _downloadProgress = null;
-    _progressLabel = 'Extracting MP3 audio...';
-    _status = HomeStatus.downloading;
-    notifyListeners();
-
+  Future<void> openHistoryItem(DownloadHistoryItem item) async {
     try {
-      await _repository.downloadAudioToMusic(targetUrl);
-      _downloadProgress = 1.0;
-      _progressLabel = 'Saved MP3 audio!';
-      _successMessage = 'Saved MP3 audio to Music/ReelVault';
-      _status = HomeStatus.saved;
+      await _repository.openMedia(item);
     } catch (e) {
       _errorMessage = _cleanError(e);
-      _status = HomeStatus.error;
+      notifyListeners();
     }
+  }
+
+  Future<void> shareHistoryItem(DownloadHistoryItem item) async {
+    try {
+      await _repository.shareMedia(item);
+    } catch (e) {
+      _errorMessage = _cleanError(e);
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteHistoryItem(DownloadHistoryItem item) async {
+    await _repository.deleteMedia(item);
+    _history = _history.where((e) => e.id != item.id).toList();
+    await _repository.saveHistory(_history);
     notifyListeners();
   }
 

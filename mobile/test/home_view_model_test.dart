@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reelvault/data/repositories/reel_repository.dart';
 import 'package:reelvault/data/services/reel_extractor_service.dart';
+import 'package:reelvault/domain/models/download_history_item.dart';
 import 'package:reelvault/domain/models/reel_metadata.dart';
 import 'package:reelvault/ui/features/home/view_models/home_view_model.dart';
 
@@ -16,11 +17,11 @@ class FakeReelRepository implements ReelRepository {
   final StreamController<DownloadProgressEvent> progressController =
       StreamController<DownloadProgressEvent>.broadcast();
 
-  String storedServerUrl = 'https://reelvault-api.onrender.com';
+  String storedServerUrl = 'https://reelvault-api.hf.space';
   String? lastFetchedUrl;
-  String? lastDownloadedUrl;
-  String? lastDownloadedAudioUrl;
-  int? lastMaxHeight;
+  DownloadOption? lastDownloadedOption;
+  List<DownloadHistoryItem> storedHistory = [];
+  int deletedCount = 0;
 
   @override
   Stream<DownloadProgressEvent> get progressStream =>
@@ -51,8 +52,8 @@ class FakeReelRepository implements ReelRepository {
     }
     return ReelMetadata(
       id: 'reel_1',
-      platform: ReelPlatform.instagram,
-      title: 'Demo Reel',
+      platform: ReelPlatform.fromString(url),
+      title: 'Demo Clip',
       uploader: 'demo_user',
       durationSeconds: 30,
       thumbnailUrl: null,
@@ -64,26 +65,44 @@ class FakeReelRepository implements ReelRepository {
   }
 
   @override
-  Future<void> downloadAndSaveToGallery(
-    String url, {
-    int maxHeight = 1080,
+  Future<DownloadHistoryItem> downloadMedia({
+    required ReelMetadata metadata,
+    required DownloadOption option,
   }) async {
-    lastDownloadedUrl = url;
-    lastMaxHeight = maxHeight;
-    progressController.add(
-      const DownloadProgressEvent(progress: 0.5, statusText: 'Downloading 50%'),
-    );
+    lastDownloadedOption = option;
     if (shouldFailDownload) {
-      throw Exception('Permission denied.');
+      throw Exception('Download failed.');
     }
+    return DownloadHistoryItem(
+      id: 'hist_1',
+      title: metadata.title,
+      uploader: metadata.uploader,
+      platform: metadata.platform,
+      qualityLabel: option.label,
+      isAudio: option.isAudio,
+      mediaUri: 'content://media/external/video/media/1',
+      thumbnailUrl: metadata.thumbnailUrl,
+      downloadedAtMillis: 1700000000000,
+    );
   }
 
   @override
-  Future<void> downloadAudioToMusic(String url) async {
-    lastDownloadedAudioUrl = url;
-    if (shouldFailDownload) {
-      throw Exception('Audio extraction failed.');
-    }
+  Future<List<DownloadHistoryItem>> loadHistory() async => storedHistory;
+
+  @override
+  Future<void> saveHistory(List<DownloadHistoryItem> items) async {
+    storedHistory = items;
+  }
+
+  @override
+  Future<void> openMedia(DownloadHistoryItem item) async {}
+
+  @override
+  Future<void> shareMedia(DownloadHistoryItem item) async {}
+
+  @override
+  Future<void> deleteMedia(DownloadHistoryItem item) async {
+    deletedCount++;
   }
 
   void dispose() {
@@ -92,60 +111,46 @@ class FakeReelRepository implements ReelRepository {
 }
 
 void main() {
-  test('fetches preview and downloads 1080p reel successfully', () async {
+  test('fetches YouTube Shorts, downloads 720p, and adds to history', () async {
     final repo = FakeReelRepository();
     final vm = HomeViewModel(repository: repo);
 
-    vm.updateInputUrl('https://www.instagram.com/reel/XYZ123/');
+    vm.updateInputUrl('https://www.youtube.com/shorts/abc123XYZ');
     await vm.fetchPreview();
 
     expect(vm.status, HomeStatus.previewReady);
-    expect(vm.preview?.title, 'Demo Reel');
-    expect(repo.lastFetchedUrl, 'https://www.instagram.com/reel/XYZ123/');
+    expect(vm.preview?.platform, ReelPlatform.youtube);
 
-    await vm.downloadCurrentReel();
+    vm.selectDownloadOption(DownloadOption.p720);
+    await vm.downloadSelected();
 
     expect(vm.status, HomeStatus.saved);
-    expect(repo.lastDownloadedUrl, 'https://www.instagram.com/reel/XYZ123/');
-    expect(repo.lastMaxHeight, 1080);
-    expect(vm.successMessage, contains('Gallery'));
+    expect(repo.lastDownloadedOption, DownloadOption.p720);
+    expect(vm.history.length, 1);
+
+    await vm.deleteHistoryItem(vm.history.first);
+    expect(vm.history, isEmpty);
+    expect(repo.deletedCount, 1);
 
     vm.dispose();
     repo.dispose();
   });
 
-  test('downloads audio-only MP3 and tests server connection', () async {
+  test('auto-detects copied Instagram Story URL from clipboard', () async {
     final repo = FakeReelRepository();
     final vm = HomeViewModel(repository: repo);
 
-    final ok = await vm.saveAndTestServerUrl('https://reelvault-api.onrender.com');
-    expect(ok, isTrue);
-    expect(vm.serverConnected, isTrue);
-
-    vm.updateInputUrl('https://www.facebook.com/reel/987654321');
-    await vm.fetchPreview();
-    await vm.downloadCurrentAudio();
-
-    expect(vm.status, HomeStatus.saved);
-    expect(
-      repo.lastDownloadedAudioUrl,
-      'https://www.facebook.com/reel/987654321',
+    vm.inspectClipboardText(
+      'https://www.instagram.com/stories/creator/9876543210/',
     );
-    expect(vm.successMessage, contains('MP3'));
+    expect(
+      vm.detectedClipboardUrl,
+      'https://www.instagram.com/stories/creator/9876543210/',
+    );
 
-    vm.dispose();
-    repo.dispose();
-  });
-
-  test('rejects invalid URLs without calling repository', () async {
-    final repo = FakeReelRepository();
-    final vm = HomeViewModel(repository: repo);
-
-    vm.updateInputUrl('https://example.com/not-a-reel');
-    await vm.fetchPreview();
-
-    expect(vm.status, HomeStatus.error);
-    expect(repo.lastFetchedUrl, isNull);
+    await vm.acceptClipboardUrl();
+    expect(vm.status, HomeStatus.previewReady);
+    expect(vm.detectedClipboardUrl, isNull);
 
     vm.dispose();
     repo.dispose();

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data/repositories/reel_repository.dart';
-import 'data/services/gallery_saver_service.dart';
+import 'data/services/download_history_service.dart';
 import 'data/services/reel_extractor_service.dart';
 import 'data/services/settings_service.dart';
 import 'data/services/share_intent_service.dart';
@@ -48,8 +48,8 @@ class _ReelVaultAppState extends State<ReelVaultApp> {
     _extractorService = ReelExtractorService();
     final repository = DefaultReelRepository(
       extractorService: _extractorService,
-      gallerySaverService: GallerySaverService(),
       settingsService: widget.settingsService,
+      historyService: DownloadHistoryService(),
     );
     _homeViewModel = HomeViewModel(repository: repository);
     _shareIntentService = ShareIntentService();

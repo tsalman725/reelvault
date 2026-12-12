@@ -99,7 +99,7 @@ class ReelExtractorService {
         progress: null,
         statusText: audioOnly
             ? 'Preparing MP3 audio on server...'
-            : 'Preparing 1080p video on server...',
+            : 'Preparing ${maxHeight}p video on server...',
       ),
     );
 
@@ -107,7 +107,7 @@ class ReelExtractorService {
       ..headers['Content-Type'] = 'application/json'
       ..body = jsonEncode({
         'url': url,
-        'max_height': maxHeight,
+        'max_height': audioOnly ? 1080 : maxHeight,
         'audio_only': audioOnly,
       });
 
@@ -159,25 +159,34 @@ class ReelExtractorService {
         progress: 1.0,
         statusText: audioOnly
             ? 'Saving to Music/ReelVault...'
-            : 'Saving to Gallery...',
+            : 'Saving to Gallery (Movies/ReelVault)...',
       ),
     );
     return filePath;
   }
 
-  Future<void> saveAudioToMusicFolder(String tempFilePath) async {
+  Future<String> saveMediaToDevice({
+    required String tempFilePath,
+    required bool isAudio,
+  }) async {
+    final ext = isAudio ? 'mp3' : 'mp4';
     final displayName =
-        'ReelVault_${DateTime.now().millisecondsSinceEpoch}.mp3';
+        'ReelVault_${DateTime.now().millisecondsSinceEpoch}.$ext';
     try {
-      await _mediaChannel.invokeMethod<bool>(
-        'saveAudioToMusic',
+      final uri = await _mediaChannel.invokeMethod<String>(
+        'saveMedia',
         {
           'sourcePath': tempFilePath,
           'displayName': displayName,
+          'isAudio': isAudio,
         },
       );
+      if (uri == null || uri.isEmpty) {
+        throw Exception('Could not save media to device.');
+      }
+      return uri;
     } on PlatformException catch (e) {
-      throw Exception(e.message ?? 'Could not save MP3 to Music folder.');
+      throw Exception(e.message ?? 'Could not save file to device.');
     } finally {
       final f = File(tempFilePath);
       if (await f.exists()) {
@@ -186,11 +195,37 @@ class ReelExtractorService {
     }
   }
 
+  Future<void> openMedia(String uri, String mimeType) async {
+    try {
+      await _mediaChannel.invokeMethod<bool>(
+        'openMedia',
+        {'uri': uri, 'mimeType': mimeType},
+      );
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Could not open file.');
+    }
+  }
+
+  Future<void> shareMedia(String uri, String mimeType) async {
+    try {
+      await _mediaChannel.invokeMethod<bool>(
+        'shareMedia',
+        {'uri': uri, 'mimeType': mimeType},
+      );
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Could not share file.');
+    }
+  }
+
+  Future<void> deleteMedia(String uri) async {
+    await _mediaChannel.invokeMethod<bool>('deleteMedia', {'uri': uri});
+  }
+
   Uri _buildUri(String baseUrl, String path) {
     final trimmed = baseUrl.trim();
     if (trimmed.isEmpty) {
       throw Exception(
-        'Server URL not set yet. Open Settings (top-right) and enter your Render backend URL.',
+        'Server URL not configured. Open Settings -> Advanced to set your backend URL.',
       );
     }
     return Uri.parse('$trimmed$path');
