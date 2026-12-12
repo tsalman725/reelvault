@@ -13,6 +13,10 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
@@ -30,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var progressSink: EventChannel.EventSink? = null
     private var pendingSharedText: String? = null
+    private val directVideoCache = ConcurrentHashMap<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -191,6 +196,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun extractReelMetadata(url: String): Map<String, Any?> {
+        if (isInstagramUrl(url)) {
+            val embedResult = runCatching { extractInstagramEmbed(url) }.getOrNull()
+            if (embedResult != null) {
+                return embedResult
+            }
+        }
+
         val request = YoutubeDLRequest(url)
         request.addOption("--dump-single-json")
         request.addOption("--no-warnings")
@@ -257,6 +269,14 @@ class MainActivity : FlutterActivity() {
             dir.mkdirs()
         }
 
+        val cachedDirectUrl = directVideoCache[url]
+        if (!cachedDirectUrl.isNullOrBlank()) {
+            val directPath = runCatching { downloadDirectMp4(cachedDirectUrl, dir) }.getOrNull()
+            if (directPath != null) {
+                return directPath
+            }
+        }
+
         val prefix = "reel_${System.currentTimeMillis()}"
         val outputTemplate = File(dir, "$prefix.%(ext)s").absolutePath
         val formatSelector =
@@ -304,12 +324,194 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isInstagramUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("instagram.com") || lower.contains("instagr.am")
+    }
+
+    private fun extractInstagramEmbed(originalUrl: String): Map<String, Any?>? {
+        val resolvedUrl = resolveRedirects(originalUrl)
+        val shortcodeMatch = Regex("/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)").find(resolvedUrl)
+            ?: return null
+        val shortcode = shortcodeMatch.groupValues[1]
+        val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
+
+        val html = httpGetText(embedUrl) ?: return null
+        val videoUrl = extractInstagramVideoUrl(html) ?: return null
+
+        directVideoCache[originalUrl] = videoUrl
+
+        val thumbnailUrl = extractJsonUrlField(html, "display_url")
+            ?: extractJsonUrlField(html, "thumbnail_src")
+            ?: Regex("""<img[^>]+class="EmbeddedMediaImage"[^>]+src="([^"]+)${'"'}""").find(html)
+                ?.groupValues?.getOrNull(1)?.replace("&amp;", "&")
+            ?: ""
+
+        val uploader = Regex("""\\?"username\\?"\s*:\s*\\?"([^"\\]+)\\?${'"'}""").find(html)
+            ?.groupValues?.getOrNull(1)
+            ?: Regex("""class="UsernameText"[^>]*>([^<]+)<""").find(html)
+                ?.groupValues?.getOrNull(1)?.trim()
+            ?: "Instagram Creator"
+
+        val title = Regex("""class="Caption"[^>]*>.*?<div[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.getOrNull(1)
+            ?.replace(Regex("<[^>]+>"), " ")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(90)
+            ?.ifBlank { null }
+            ?: "Instagram Reel ($shortcode)"
+
+        val height = Regex("""\\?"height\\?"\s*:\s*(\d+)""").find(html)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
+        val width = Regex("""\\?"width\\?"\s*:\s*(\d+)""").find(html)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 608
+        val duration = Regex("""\\?"video_duration\\?"\s*:\s*([0-9.]+)""").find(html)
+            ?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.toInt() ?: 0
+
+        return mapOf(
+            "id" to shortcode,
+            "platform" to "Instagram",
+            "title" to title,
+            "uploader" to uploader,
+            "durationSeconds" to duration,
+            "thumbnailUrl" to thumbnailUrl,
+            "width" to width,
+            "height" to height,
+            "sourceUrl" to originalUrl
+        )
+    }
+
+    private fun resolveRedirects(rawUrl: String): String {
+        return runCatching {
+            var current = rawUrl
+            for (i in 0 until 5) {
+                val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+                    )
+                }
+                val code = conn.responseCode
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (code in 300..399 && !location.isNullOrBlank()) {
+                    current = URL(URL(current), location).toString()
+                } else {
+                    break
+                }
+            }
+            current
+        }.getOrDefault(rawUrl)
+    }
+
+    private fun httpGetText(urlStr: String): String? {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+        }
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractInstagramVideoUrl(html: String): String? {
+        extractJsonUrlField(html, "video_url")?.let { return it }
+        val videoTag = Regex("""<video[^>]+src="([^"]+)${'"'}""").find(html)?.groupValues?.getOrNull(1)
+        if (!videoTag.isNullOrBlank()) {
+            return unescapeUrl(videoTag)
+        }
+        return null
+    }
+
+    private fun extractJsonUrlField(html: String, field: String): String? {
+        val pattern = Regex("""\\?"$field\\?"\s*:\s*\\?"(https?:[^"\\]*(?:\\.[^"\\]*)*)\\?${'"'}""")
+        val raw = pattern.find(html)?.groupValues?.getOrNull(1) ?: return null
+        val cleaned = unescapeUrl(raw)
+        return if (cleaned.startsWith("http")) cleaned else null
+    }
+
+    private fun unescapeUrl(raw: String): String {
+        return raw
+            .replace("\\\\u0026", "&")
+            .replace("\\u0026", "&")
+            .replace("\\\\/", "/")
+            .replace("\\/", "/")
+            .replace("&amp;", "&")
+            .trim()
+    }
+
+    private fun downloadDirectMp4(videoUrl: String, dir: File): String {
+        emitProgress(-1f, "Downloading Instagram Reel...")
+        val outFile = File(dir, "reel_${System.currentTimeMillis()}.mp4")
+        val conn = (URL(videoUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 30000
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Referer", "https://www.instagram.com/")
+        }
+
+        try {
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("Instagram CDN returned HTTP ${conn.responseCode}")
+            }
+            val totalBytes = conn.contentLengthLong
+            var downloaded = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        if (totalBytes > 0) {
+                            val pct = (downloaded * 100f / totalBytes).coerceIn(0f, 100f)
+                            emitProgress(pct, "Downloading ${pct.toInt()}%")
+                        }
+                    }
+                }
+            }
+            if (!outFile.exists() || outFile.length() < 4096L) {
+                outFile.delete()
+                throw IllegalStateException("Downloaded file was incomplete.")
+            }
+            emitProgress(100f, "Saving to Gallery...")
+            return outFile.absolutePath
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun friendlyErrorMessage(e: Throwable): String {
         val raw = e.message ?: e.javaClass.simpleName
         return when {
+            raw.contains("403", ignoreCase = true) && raw.contains("github", ignoreCase = true) ->
+                "GitHub API rate limit reached on this network. Try again on mobile data or later."
+            raw.contains("rate-limit", ignoreCase = true) ->
+                "Instagram temporarily rate-limited this IP. Wait a minute or switch between Wi-Fi and mobile data."
             raw.contains("login", ignoreCase = true) ||
                 raw.contains("private", ignoreCase = true) ->
-                "This Reel appears to be private or requires login. Only public Reels can be downloaded."
+                "Instagram requested login for this link. Make sure the Reel is public (or try switching Wi-Fi/mobile data)."
             raw.contains("Unsupported URL", ignoreCase = true) ->
                 "Unsupported link. Please paste a direct Facebook or Instagram Reel URL."
             else -> raw.lines().lastOrNull { it.isNotBlank() } ?: raw
