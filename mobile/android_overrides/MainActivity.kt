@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,7 +36,10 @@ import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterActivity() {
     private val extractorChannelName = "com.reelvault/extractor"
@@ -379,6 +383,10 @@ class MainActivity : FlutterActivity() {
 
     private fun extractReelMetadata(url: String): Map<String, Any?> {
         if (isInstagramUrl(url)) {
+            val webViewResult = runCatching { extractInstagramViaWebView(url) }.getOrNull()
+            if (webViewResult != null) {
+                return webViewResult
+            }
             if (hasValidInstagramCookies()) {
                 val authResult = runCatching { extractInstagramAuthenticatedApi(url) }.getOrNull()
                 if (authResult != null) {
@@ -588,6 +596,197 @@ class MainActivity : FlutterActivity() {
     private fun isInstagramUrl(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains("instagram.com") || lower.contains("instagr.am")
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun extractInstagramViaWebView(originalUrl: String): Map<String, Any?>? {
+        val latch = CountDownLatch(1)
+        val resultRef = AtomicReference<Map<String, Any?>?>(null)
+        val webViewRef = AtomicReference<WebView?>(null)
+
+        val jsExtractor = """
+            (function() {
+              function findVideoInObj(obj, depth) {
+                if (!obj || depth > 14) return null;
+                if (Array.isArray(obj)) {
+                  for (var i = 0; i < obj.length; i++) {
+                    var r = findVideoInObj(obj[i], depth + 1);
+                    if (r) return r;
+                  }
+                  return null;
+                }
+                if (typeof obj === 'object') {
+                  if (Array.isArray(obj.video_versions) && obj.video_versions.length > 0 && obj.video_versions[0].url) {
+                    var best = obj.video_versions[0];
+                    for (var j = 1; j < obj.video_versions.length; j++) {
+                      var v = obj.video_versions[j];
+                      if (v && v.url && (v.height || 0) > (best.height || 0) && (v.height || 0) <= 1920) {
+                        best = v;
+                      }
+                    }
+                    var thumb = '';
+                    if (obj.image_versions2 && obj.image_versions2.candidates && obj.image_versions2.candidates[0]) {
+                      thumb = obj.image_versions2.candidates[0].url || '';
+                    }
+                    var user = (obj.user && obj.user.username) ? obj.user.username : '';
+                    var cap = (obj.caption && obj.caption.text) ? obj.caption.text : '';
+                    return {
+                      videoUrl: best.url,
+                      width: best.width || 1080,
+                      height: best.height || 1920,
+                      thumbnailUrl: thumb,
+                      uploader: user,
+                      title: cap,
+                      duration: obj.video_duration || 0
+                    };
+                  }
+                  if (typeof obj.video_url === 'string' && obj.video_url.indexOf('http') === 0) {
+                    return {
+                      videoUrl: obj.video_url,
+                      width: (obj.dimensions && obj.dimensions.width) || 1080,
+                      height: (obj.dimensions && obj.dimensions.height) || 1920,
+                      thumbnailUrl: obj.display_url || obj.thumbnail_src || '',
+                      uploader: (obj.owner && obj.owner.username) || '',
+                      title: '',
+                      duration: obj.video_duration || 0
+                    };
+                  }
+                  var keys = Object.keys(obj);
+                  for (var k = 0; k < keys.length; k++) {
+                    var res = findVideoInObj(obj[keys[k]], depth + 1);
+                    if (res) return res;
+                  }
+                }
+                return null;
+              }
+
+              var attempts = 0;
+              function scan() {
+                attempts++;
+                try {
+                  var scripts = document.querySelectorAll('script[type="application/json"]');
+                  for (var i = 0; i < scripts.length; i++) {
+                    var txt = scripts[i].textContent || '';
+                    if (txt.indexOf('video_versions') === -1 && txt.indexOf('video_url') === -1) continue;
+                    try {
+                      var parsed = JSON.parse(txt);
+                      var found = findVideoInObj(parsed, 0);
+                      if (found && found.videoUrl) {
+                        ReelVaultBridge.onFound(JSON.stringify(found));
+                        return;
+                      }
+                    } catch (e) {}
+                  }
+                  var vid = document.querySelector('video');
+                  if (vid && vid.src && vid.src.indexOf('http') === 0) {
+                    var ogImg = document.querySelector('meta[property="og:image"]');
+                    var ogTitle = document.querySelector('meta[property="og:title"]');
+                    ReelVaultBridge.onFound(JSON.stringify({
+                      videoUrl: vid.src,
+                      width: vid.videoWidth || 1080,
+                      height: vid.videoHeight || 1920,
+                      thumbnailUrl: ogImg ? ogImg.content : '',
+                      uploader: 'Instagram Creator',
+                      title: ogTitle ? ogTitle.content : 'Instagram Reel',
+                      duration: Math.round(vid.duration || 0)
+                    }));
+                    return;
+                  }
+                } catch (err) {}
+                if (attempts < 10) {
+                  setTimeout(scan, 800);
+                }
+              }
+              scan();
+            })();
+        """.trimIndent()
+
+        mainHandler.post {
+            try {
+                val wv = WebView(this@MainActivity).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = true
+                    settings.userAgentString =
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+                }
+                webViewRef.set(wv)
+
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+                cookieManager.setAcceptThirdPartyCookies(wv, true)
+
+                wv.addJavascriptInterface(object {
+                    @JavascriptInterface
+                    fun onFound(jsonStr: String) {
+                        if (resultRef.get() != null) return
+                        runCatching {
+                            val obj = JSONObject(jsonStr)
+                            val videoUrl = obj.optString("videoUrl", "")
+                            if (videoUrl.startsWith("http")) {
+                                directVideoCache[originalUrl] = videoUrl
+                                val shortcode = Regex("/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)")
+                                    .find(originalUrl)?.groupValues?.getOrNull(1) ?: "ig_reel"
+                                val title = obj.optString("title", "")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                                    .take(90)
+                                    .ifBlank { "Instagram Reel ($shortcode)" }
+                                val uploader = obj.optString("uploader", "")
+                                    .trim()
+                                    .ifBlank { "Instagram Creator" }
+                                resultRef.compareAndSet(
+                                    null,
+                                    mapOf(
+                                        "id" to shortcode,
+                                        "platform" to "Instagram",
+                                        "title" to title,
+                                        "uploader" to uploader,
+                                        "durationSeconds" to obj.optDouble("duration", 0.0).toInt(),
+                                        "thumbnailUrl" to obj.optString("thumbnailUrl", ""),
+                                        "width" to obj.optInt("width", 1080),
+                                        "height" to obj.optInt("height", 1920),
+                                        "sourceUrl" to originalUrl
+                                    )
+                                )
+                                latch.countDown()
+                            }
+                        }
+                    }
+                }, "ReelVaultBridge")
+
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean = false
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        view?.evaluateJavascript(jsExtractor, null)
+                    }
+                }
+
+                wv.loadUrl(originalUrl)
+            } catch (_: Throwable) {
+                latch.countDown()
+            }
+        }
+
+        latch.await(15, TimeUnit.SECONDS)
+
+        mainHandler.post {
+            runCatching {
+                webViewRef.getAndSet(null)?.let { wv ->
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("ReelVaultBridge")
+                    wv.destroy()
+                }
+            }
+        }
+
+        return resultRef.get()
     }
 
     private fun readSavedInstagramCookieHeader(): String? {
