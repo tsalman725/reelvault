@@ -31,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -377,7 +378,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun extractReelMetadata(url: String): Map<String, Any?> {
-        if (isInstagramUrl(url) && !hasValidInstagramCookies()) {
+        if (isInstagramUrl(url)) {
+            if (hasValidInstagramCookies()) {
+                val authResult = runCatching { extractInstagramAuthenticatedApi(url) }.getOrNull()
+                if (authResult != null) {
+                    return authResult
+                }
+            }
             val embedResult = runCatching { extractInstagramEmbed(url) }.getOrNull()
             if (embedResult != null) {
                 return embedResult
@@ -451,13 +458,11 @@ class MainActivity : FlutterActivity() {
             dir.mkdirs()
         }
 
-        if (!hasValidInstagramCookies()) {
-            val cachedDirectUrl = directVideoCache[url]
-            if (!cachedDirectUrl.isNullOrBlank()) {
-                val directPath = runCatching { downloadDirectMp4(cachedDirectUrl, dir) }.getOrNull()
-                if (directPath != null) {
-                    return directPath
-                }
+        val cachedDirectUrl = directVideoCache[url]
+        if (!cachedDirectUrl.isNullOrBlank()) {
+            val directPath = runCatching { downloadDirectMp4(cachedDirectUrl, dir) }.getOrNull()
+            if (directPath != null) {
+                return directPath
             }
         }
 
@@ -507,8 +512,13 @@ class MainActivity : FlutterActivity() {
         val prefix = "reel_audio_${System.currentTimeMillis()}"
         val outputTemplate = File(dir, "$prefix.%(ext)s").absolutePath
 
-        val request = YoutubeDLRequest(url)
-        attachInstagramCookiesIfNeeded(request, url)
+        val cachedDirectUrl = directVideoCache[url]
+        val targetForYtDlp = if (!cachedDirectUrl.isNullOrBlank()) cachedDirectUrl else url
+
+        val request = YoutubeDLRequest(targetForYtDlp)
+        if (cachedDirectUrl.isNullOrBlank()) {
+            attachInstagramCookiesIfNeeded(request, url)
+        }
         request.addOption("-f", "bestaudio/best")
         request.addOption("-x")
         request.addOption("--audio-format", "mp3")
@@ -580,6 +590,127 @@ class MainActivity : FlutterActivity() {
         return lower.contains("instagram.com") || lower.contains("instagr.am")
     }
 
+    private fun readSavedInstagramCookieHeader(): String? {
+        val liveCookies = runCatching {
+            CookieManager.getInstance().getCookie("https://www.instagram.com")
+        }.getOrNull()
+        if (!liveCookies.isNullOrBlank() && liveCookies.contains("sessionid=")) {
+            return liveCookies
+        }
+        val file = igCookiesFile()
+        if (!file.exists()) return null
+        val pairs = file.readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val parts = line.split("\t")
+                if (parts.size >= 7) "${parts[5]}=${parts[6]}" else null
+            }
+        return if (pairs.isNotEmpty()) pairs.joinToString("; ") else null
+    }
+
+    private fun shortcodeToMediaId(shortcode: String): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var id = BigInteger.ZERO
+        val base = BigInteger.valueOf(64)
+        for (ch in shortcode) {
+            val idx = alphabet.indexOf(ch)
+            if (idx < 0) break
+            id = id.multiply(base).add(BigInteger.valueOf(idx.toLong()))
+        }
+        return id.toString()
+    }
+
+    private fun extractInstagramAuthenticatedApi(originalUrl: String): Map<String, Any?>? {
+        val cookieHeader = readSavedInstagramCookieHeader() ?: return null
+        val csrfToken = Regex("csrftoken=([^;\\s]+)").find(cookieHeader)?.groupValues?.getOrNull(1) ?: ""
+
+        val resolvedUrl = resolveRedirects(originalUrl, cookieHeader)
+        val shortcodeMatch = Regex("/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)").find(resolvedUrl)
+            ?: return null
+        val shortcode = shortcodeMatch.groupValues[1]
+        val mediaId = shortcodeToMediaId(shortcode)
+
+        val apiUrl = "https://www.instagram.com/api/v1/media/$mediaId/info/"
+        val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Cookie", cookieHeader)
+            setRequestProperty("X-IG-App-ID", "936619743392459")
+            setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("Referer", "https://www.instagram.com/reel/$shortcode/")
+            if (csrfToken.isNotBlank()) {
+                setRequestProperty("X-CSRFToken", csrfToken)
+            }
+        }
+
+        val body = try {
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+
+        val root = JSONObject(body)
+        val items = root.optJSONArray("items") ?: return null
+        if (items.length() == 0) return null
+        val item = items.getJSONObject(0)
+
+        val videoVersions = item.optJSONArray("video_versions") ?: return null
+        if (videoVersions.length() == 0) return null
+
+        var bestUrl: String? = null
+        var bestWidth = 0
+        var bestHeight = 0
+        for (i in 0 until videoVersions.length()) {
+            val v = videoVersions.optJSONObject(i) ?: continue
+            val vUrl = v.optString("url", "")
+            if (vUrl.isBlank()) continue
+            val w = v.optInt("width", 0)
+            val h = v.optInt("height", 0)
+            if (bestUrl == null || (h in 1..1920 && h > bestHeight)) {
+                bestUrl = vUrl
+                bestWidth = w
+                bestHeight = h
+            }
+        }
+        val finalVideoUrl = bestUrl ?: return null
+        directVideoCache[originalUrl] = finalVideoUrl
+
+        val thumbnailUrl = item.optJSONObject("image_versions2")
+            ?.optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optString("url", "")
+            ?: ""
+
+        val uploader = item.optJSONObject("user")?.optString("username", "")
+            ?.ifBlank { null } ?: "Instagram Creator"
+        val title = item.optJSONObject("caption")?.optString("text", "")
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(90)
+            ?.ifBlank { null } ?: "Instagram Reel ($shortcode)"
+        val duration = item.optDouble("video_duration", 0.0).toInt()
+
+        return mapOf(
+            "id" to shortcode,
+            "platform" to "Instagram",
+            "title" to title,
+            "uploader" to uploader,
+            "durationSeconds" to duration,
+            "thumbnailUrl" to thumbnailUrl,
+            "width" to bestWidth,
+            "height" to bestHeight,
+            "sourceUrl" to originalUrl
+        )
+    }
+
     private fun extractInstagramEmbed(originalUrl: String): Map<String, Any?>? {
         val resolvedUrl = resolveRedirects(originalUrl)
         val shortcodeMatch = Regex("/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)").find(resolvedUrl)
@@ -633,7 +764,7 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun resolveRedirects(rawUrl: String): String {
+    private fun resolveRedirects(rawUrl: String, cookieHeader: String? = null): String {
         return runCatching {
             var current = rawUrl
             for (i in 0 until 5) {
@@ -645,6 +776,9 @@ class MainActivity : FlutterActivity() {
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
                     )
+                    if (!cookieHeader.isNullOrBlank()) {
+                        setRequestProperty("Cookie", cookieHeader)
+                    }
                 }
                 val code = conn.responseCode
                 val location = conn.getHeaderField("Location")
