@@ -16,19 +16,32 @@ YTDLP_FFMPEG = f"io.github.junkfood02.youtubedl-android:ffmpeg:{YTDLP_VERSION}"
 
 
 def patch_kts(content: str) -> str:
-    # 1. Ensure minSdk is at least 24
+    # 1. Ensure minSdk is at least 24 and bundle only arm64-v8a native libs
     content = re.sub(
         r"minSdk\s*=\s*flutter\.minSdkVersion",
         "minSdk = 24",
         content,
     )
+    if "abiFilters" not in content:
+        ndk_block = (
+            "\n        ndk {\n"
+            '            abiFilters += listOf("arm64-v8a")\n'
+            "        }"
+        )
+        content = re.sub(
+            r"(minSdk\s*=\s*\d+)",
+            r"\1" + ndk_block,
+            content,
+            count=1,
+        )
 
-    # 2. Enable legacy JNI packaging (required by youtubedl-android on AGP 8+)
+    # 2. Enable legacy JNI packaging & preserve .zip.so archives (required by youtubedl-android)
     if "useLegacyPackaging" not in content:
         packaging_block = (
             "\n    packaging {\n"
             "        jniLibs {\n"
             "            useLegacyPackaging = true\n"
+            '            keepDebugSymbols += "**/*.zip.so"\n'
             "        }\n"
             "    }"
         )
@@ -39,7 +52,16 @@ def patch_kts(content: str) -> str:
             count=1,
         )
 
-    # 3. Add youtubedl-android dependencies if missing
+    # 3. Disable R8 shrinking/minification in release so youtubedl-android reflection classes aren't stripped
+    if "isMinifyEnabled" not in content:
+        content = re.sub(
+            r"(release\s*\{)",
+            r"\1\n            isMinifyEnabled = false\n            isShrinkResources = false",
+            content,
+            count=1,
+        )
+
+    # 4. Add youtubedl-android dependencies if missing
     if YTDLP_LIB not in content:
         dep_block = (
             "\ndependencies {\n"
@@ -63,19 +85,32 @@ def patch_kts(content: str) -> str:
 
 
 def patch_groovy(content: str) -> str:
-    # 1. Ensure minSdk is at least 24
+    # 1. Ensure minSdk is at least 24 and bundle only arm64-v8a native libs
     content = re.sub(
         r"minSdk\s*=?\s*flutter\.minSdkVersion",
         "minSdk = 24",
         content,
     )
+    if "abiFilters" not in content:
+        ndk_block = (
+            "\n        ndk {\n"
+            "            abiFilters 'arm64-v8a'\n"
+            "        }"
+        )
+        content = re.sub(
+            r"(minSdk\s*=?\s*\d+)",
+            r"\1" + ndk_block,
+            content,
+            count=1,
+        )
 
-    # 2. Enable legacy JNI packaging (required by youtubedl-android on AGP 8+)
+    # 2. Enable legacy JNI packaging & preserve .zip.so archives (required by youtubedl-android)
     if "useLegacyPackaging" not in content:
         packaging_block = (
             "\n    packagingOptions {\n"
             "        jniLibs {\n"
             "            useLegacyPackaging = true\n"
+            "            keepDebugSymbols += '**/*.zip.so'\n"
             "        }\n"
             "    }"
         )
@@ -86,7 +121,16 @@ def patch_groovy(content: str) -> str:
             count=1,
         )
 
-    # 3. Add youtubedl-android dependencies if missing
+    # 3. Disable R8 shrinking/minification in release so youtubedl-android reflection classes aren't stripped
+    if "minifyEnabled" not in content:
+        content = re.sub(
+            r"(release\s*\{)",
+            r"\1\n            minifyEnabled false\n            shrinkResources false",
+            content,
+            count=1,
+        )
+
+    # 4. Add youtubedl-android dependencies if missing
     if YTDLP_LIB not in content:
         dep_block = (
             "\ndependencies {\n"

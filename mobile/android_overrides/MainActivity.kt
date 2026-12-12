@@ -85,7 +85,7 @@ class MainActivity : FlutterActivity() {
                                 ensureEngineInitialized()
                                 val info = extractReelMetadata(url)
                                 mainHandler.post { result.success(info) }
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
                                 mainHandler.post {
                                     result.error(
                                         "EXTRACT_FAILED",
@@ -110,7 +110,7 @@ class MainActivity : FlutterActivity() {
                                 ensureEngineInitialized()
                                 val filePath = downloadReelToFile(url, outputDir, maxHeight)
                                 mainHandler.post { result.success(filePath) }
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
                                 mainHandler.post {
                                     result.error(
                                         "DOWNLOAD_FAILED",
@@ -128,8 +128,8 @@ class MainActivity : FlutterActivity() {
                                 ensureEngineInitialized()
                                 val version = YoutubeDL.getInstance().version(applicationContext) ?: "Unknown"
                                 mainHandler.post { result.success(version) }
-                            } catch (e: Exception) {
-                                mainHandler.post { result.success("Not initialized") }
+                            } catch (e: Throwable) {
+                                mainHandler.post { result.success("Init error: ${e.javaClass.simpleName}") }
                             }
                         }
                     }
@@ -148,11 +148,11 @@ class MainActivity : FlutterActivity() {
                                     else -> "Update check completed."
                                 }
                                 mainHandler.post { result.success(message) }
-                            } catch (e: Exception) {
+                            } catch (e: Throwable) {
                                 mainHandler.post {
                                     result.error(
                                         "UPDATE_FAILED",
-                                        e.message ?: "Could not update yt-dlp.",
+                                        friendlyErrorMessage(e),
                                         null
                                     )
                                 }
@@ -304,8 +304,8 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun friendlyErrorMessage(e: Exception): String {
-        val raw = e.message ?: "Unexpected extraction error."
+    private fun friendlyErrorMessage(e: Throwable): String {
+        val raw = e.message ?: e.javaClass.simpleName
         return when {
             raw.contains("login", ignoreCase = true) ||
                 raw.contains("private", ignoreCase = true) ->
