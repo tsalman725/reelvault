@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../../domain/models/reel_metadata.dart';
