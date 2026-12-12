@@ -21,6 +21,7 @@ class HomeViewModel extends ChangeNotifier {
       _onProgressEvent,
       onError: (_) {},
     );
+    loadServerConfig();
   }
 
   final ReelRepository _repository;
@@ -47,17 +48,17 @@ class HomeViewModel extends ChangeNotifier {
   String? _successMessage;
   String? get successMessage => _successMessage;
 
-  String _engineVersion = 'Checking...';
-  String get engineVersion => _engineVersion;
+  String _serverUrl = '';
+  String get serverUrl => _serverUrl;
 
-  bool _isUpdatingEngine = false;
-  bool get isUpdatingEngine => _isUpdatingEngine;
+  bool _isTestingServer = false;
+  bool get isTestingServer => _isTestingServer;
 
-  String? _engineUpdateMessage;
-  String? get engineUpdateMessage => _engineUpdateMessage;
+  bool _serverConnected = false;
+  bool get serverConnected => _serverConnected;
 
-  bool _isInstagramConnected = false;
-  bool get isInstagramConnected => _isInstagramConnected;
+  String? _serverStatusMessage;
+  String? get serverStatusMessage => _serverStatusMessage;
 
   bool get isBusy =>
       _status == HomeStatus.fetchingPreview ||
@@ -68,6 +69,36 @@ class HomeViewModel extends ChangeNotifier {
     _downloadProgress = event.progress;
     _progressLabel = event.statusText;
     notifyListeners();
+  }
+
+  Future<void> loadServerConfig() async {
+    _serverUrl = await _repository.getServerUrl();
+    notifyListeners();
+  }
+
+  Future<bool> saveAndTestServerUrl(String url) async {
+    _isTestingServer = true;
+    _serverStatusMessage = 'Connecting to server...';
+    _serverConnected = false;
+    notifyListeners();
+
+    try {
+      await _repository.saveServerUrl(url);
+      _serverUrl = await _repository.getServerUrl();
+      final health = await _repository.testServerConnection(_serverUrl);
+      _serverConnected = health.ok;
+      _serverStatusMessage = health.ok
+          ? 'Connected • yt-dlp ${health.ytDlpVersion}${health.ffmpegAvailable ? ' • FFmpeg ready' : ''}'
+          : 'Server responded, but health check failed.';
+      return health.ok;
+    } catch (e) {
+      _serverConnected = false;
+      _serverStatusMessage = _cleanError(e);
+      return false;
+    } finally {
+      _isTestingServer = false;
+      notifyListeners();
+    }
   }
 
   void updateInputUrl(String value) {
@@ -125,6 +156,7 @@ class HomeViewModel extends ChangeNotifier {
     try {
       final metadata = await _repository.fetchReelPreview(extractedUrl);
       _preview = metadata;
+      _serverConnected = true;
       _status = HomeStatus.previewReady;
     } catch (e) {
       _errorMessage = _cleanError(e);
@@ -154,7 +186,7 @@ class HomeViewModel extends ChangeNotifier {
       await _repository.downloadAndSaveToGallery(targetUrl, maxHeight: 1080);
       _downloadProgress = 1.0;
       _progressLabel = 'Saved to Gallery!';
-      _successMessage = 'Saved to Gallery (Movies/ReelVault)';
+      _successMessage = 'Saved video to Gallery (Movies/ReelVault)';
       _status = HomeStatus.saved;
     } catch (e) {
       _errorMessage = _cleanError(e);
@@ -191,43 +223,6 @@ class HomeViewModel extends ChangeNotifier {
       _status = HomeStatus.error;
     }
     notifyListeners();
-  }
-
-  Future<void> loadEngineVersion() async {
-    _engineVersion = await _repository.getEngineVersion();
-    _isInstagramConnected = await _repository.hasInstagramSession();
-    notifyListeners();
-  }
-
-  Future<bool> signInInstagram() async {
-    final connected = await _repository.signInInstagram();
-    _isInstagramConnected = connected || await _repository.hasInstagramSession();
-    notifyListeners();
-    return _isInstagramConnected;
-  }
-
-  Future<void> signOutInstagram() async {
-    await _repository.signOutInstagram();
-    _isInstagramConnected = false;
-    notifyListeners();
-  }
-
-  Future<void> updateExtractorEngine() async {
-    if (_isUpdatingEngine) return;
-    _isUpdatingEngine = true;
-    _engineUpdateMessage = 'Checking for yt-dlp updates...';
-    notifyListeners();
-
-    try {
-      final result = await _repository.updateExtractor();
-      _engineUpdateMessage = result;
-      _engineVersion = await _repository.getEngineVersion();
-    } catch (e) {
-      _engineUpdateMessage = _cleanError(e);
-    } finally {
-      _isUpdatingEngine = false;
-      notifyListeners();
-    }
   }
 
   String _cleanError(Object error) {

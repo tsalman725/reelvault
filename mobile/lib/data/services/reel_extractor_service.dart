@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import '../../domain/models/reel_metadata.dart';
 
@@ -8,125 +13,201 @@ class DownloadProgressEvent {
     required this.statusText,
   });
 
-  /// Normalized progress between 0.0 and 1.0, or null if indeterminate.
   final double? progress;
   final String statusText;
 }
 
+class ServerHealth {
+  const ServerHealth({
+    required this.ok,
+    required this.ytDlpVersion,
+    required this.ffmpegAvailable,
+  });
+
+  final bool ok;
+  final String ytDlpVersion;
+  final bool ffmpegAvailable;
+}
+
 class ReelExtractorService {
   ReelExtractorService({
-    MethodChannel? methodChannel,
-    EventChannel? progressChannel,
-  })  : _methodChannel =
-            methodChannel ?? const MethodChannel('com.reelvault/extractor'),
-        _progressChannel = progressChannel ??
-            const EventChannel('com.reelvault/download_progress');
+    http.Client? httpClient,
+    MethodChannel? mediaChannel,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _mediaChannel =
+            mediaChannel ?? const MethodChannel('com.reelvault/media');
 
-  final MethodChannel _methodChannel;
-  final EventChannel _progressChannel;
+  final http.Client _httpClient;
+  final MethodChannel _mediaChannel;
+  final StreamController<DownloadProgressEvent> _progressController =
+      StreamController<DownloadProgressEvent>.broadcast();
 
-  Stream<DownloadProgressEvent> get progressStream {
-    return _progressChannel.receiveBroadcastStream().map((event) {
-      if (event is Map) {
-        final rawProgress = event['progress'];
-        double? normalized;
-        if (rawProgress is num && rawProgress >= 0) {
-          normalized = (rawProgress.toDouble() / 100.0).clamp(0.0, 1.0);
-        }
-        final status = (event['status'] as String?) ?? 'Downloading...';
-        return DownloadProgressEvent(progress: normalized, statusText: status);
-      }
-      return const DownloadProgressEvent(
-        progress: null,
-        statusText: 'Downloading...',
-      );
-    });
+  Stream<DownloadProgressEvent> get progressStream =>
+      _progressController.stream;
+
+  Future<ServerHealth> checkHealth(String baseUrl) async {
+    final uri = _buildUri(baseUrl, '/health');
+    final response = await _httpClient
+        .get(uri, headers: {'Accept': 'application/json'})
+        .timeout(const Duration(seconds: 45));
+
+    if (response.statusCode != 200) {
+      throw Exception('Server returned HTTP ${response.statusCode}.');
+    }
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    return ServerHealth(
+      ok: json['status'] == 'ok',
+      ytDlpVersion: (json['yt_dlp_version'] as String?) ?? 'unknown',
+      ffmpegAvailable: (json['ffmpeg_available'] as bool?) ?? false,
+    );
   }
 
-  Future<ReelMetadata> extractInfo(String url) async {
-    try {
-      final result = await _methodChannel.invokeMapMethod<String, dynamic>(
-        'extractInfo',
-        {'url': url},
-      );
-      if (result == null) {
-        throw Exception('No metadata returned for this Reel.');
-      }
-      return ReelMetadata.fromJson(result);
-    } on PlatformException catch (e) {
-      throw Exception(e.message ?? 'Failed to fetch Reel info.');
+  Future<ReelMetadata> extractInfo({
+    required String baseUrl,
+    required String url,
+  }) async {
+    final uri = _buildUri(baseUrl, '/api/v1/extract');
+    final response = await _httpClient
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'url': url}),
+        )
+        .timeout(const Duration(seconds: 60));
+
+    if (response.statusCode != 200) {
+      throw Exception(_extractErrorDetail(response.body, response.statusCode));
     }
+
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    return ReelMetadata.fromJson(json);
   }
 
   Future<String> downloadReel({
+    required String baseUrl,
     required String url,
     required String outputDir,
     int maxHeight = 1080,
     bool audioOnly = false,
   }) async {
+    final uri = _buildUri(baseUrl, '/api/v1/download');
+    _progressController.add(
+      DownloadProgressEvent(
+        progress: null,
+        statusText: audioOnly
+            ? 'Preparing MP3 audio on server...'
+            : 'Preparing 1080p video on server...',
+      ),
+    );
+
+    final request = http.Request('POST', uri)
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'url': url,
+        'max_height': maxHeight,
+        'audio_only': audioOnly,
+      });
+
+    final streamedResponse = await _httpClient
+        .send(request)
+        .timeout(const Duration(minutes: 3));
+
+    if (streamedResponse.statusCode != 200) {
+      final errorBody = await streamedResponse.stream.bytesToString();
+      throw Exception(
+        _extractErrorDetail(errorBody, streamedResponse.statusCode),
+      );
+    }
+
+    final ext = audioOnly ? 'mp3' : 'mp4';
+    final filePath =
+        '$outputDir/reelvault_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    final file = File(filePath);
+    final sink = file.openWrite();
+
+    final totalBytes = streamedResponse.contentLength ?? 0;
+    var receivedBytes = 0;
+
     try {
-      final filePath = await _methodChannel.invokeMethod<String>(
-        'downloadReel',
+      await for (final chunk in streamedResponse.stream) {
+        sink.add(chunk);
+        receivedBytes += chunk.length;
+        if (totalBytes > 0) {
+          final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+          _progressController.add(
+            DownloadProgressEvent(
+              progress: ratio,
+              statusText: 'Downloading ${(ratio * 100).round()}%',
+            ),
+          );
+        }
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+
+    if (!await file.exists() || await file.length() < 1024) {
+      throw Exception('Downloaded file was empty or incomplete.');
+    }
+
+    _progressController.add(
+      DownloadProgressEvent(
+        progress: 1.0,
+        statusText: audioOnly
+            ? 'Saving to Music/ReelVault...'
+            : 'Saving to Gallery...',
+      ),
+    );
+    return filePath;
+  }
+
+  Future<void> saveAudioToMusicFolder(String tempFilePath) async {
+    final displayName =
+        'ReelVault_${DateTime.now().millisecondsSinceEpoch}.mp3';
+    try {
+      await _mediaChannel.invokeMethod<bool>(
+        'saveAudioToMusic',
         {
-          'url': url,
-          'outputDir': outputDir,
-          'maxHeight': maxHeight,
-          'audioOnly': audioOnly,
+          'sourcePath': tempFilePath,
+          'displayName': displayName,
         },
       );
-      if (filePath == null || filePath.isEmpty) {
-        throw Exception(
-          audioOnly
-              ? 'Download finished without producing an MP3 file.'
-              : 'Download finished without producing a video file.',
-        );
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Could not save MP3 to Music folder.');
+    } finally {
+      final f = File(tempFilePath);
+      if (await f.exists()) {
+        await f.delete();
       }
-      return filePath;
-    } on PlatformException catch (e) {
-      throw Exception(e.message ?? 'Failed to download Reel.');
     }
   }
 
-  Future<String> getEngineVersion() async {
+  Uri _buildUri(String baseUrl, String path) {
+    final trimmed = baseUrl.trim();
+    if (trimmed.isEmpty) {
+      throw Exception(
+        'Server URL not set yet. Open Settings (top-right) and enter your Render backend URL.',
+      );
+    }
+    return Uri.parse('$trimmed$path');
+  }
+
+  String _extractErrorDetail(String body, int statusCode) {
     try {
-      final version =
-          await _methodChannel.invokeMethod<String>('getEngineVersion');
-      return version ?? 'Unknown';
-    } on PlatformException {
-      return 'Initializing...';
-    }
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['detail'] is String) {
+        return decoded['detail'] as String;
+      }
+    } catch (_) {}
+    return 'Server error (HTTP $statusCode).';
   }
 
-  Future<String> updateYtDlp() async {
-    try {
-      final status = await _methodChannel.invokeMethod<String>('updateYtDlp');
-      return status ?? 'Update check finished.';
-    } on PlatformException catch (e) {
-      throw Exception(e.message ?? 'Failed to update yt-dlp.');
-    }
-  }
-
-  Future<bool> hasInstagramSession() async {
-    try {
-      final connected =
-          await _methodChannel.invokeMethod<bool>('hasInstagramSession');
-      return connected ?? false;
-    } on PlatformException {
-      return false;
-    }
-  }
-
-  Future<bool> signInInstagram() async {
-    try {
-      final signedIn =
-          await _methodChannel.invokeMethod<bool>('signInInstagram');
-      return signedIn ?? false;
-    } on PlatformException catch (e) {
-      throw Exception(e.message ?? 'Instagram sign-in failed.');
-    }
-  }
-
-  Future<void> signOutInstagram() async {
-    await _methodChannel.invokeMethod<bool>('signOutInstagram');
+  void dispose() {
+    _progressController.close();
+    _httpClient.close();
   }
 }

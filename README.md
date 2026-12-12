@@ -1,30 +1,14 @@
 # ReelVault
 
-**ReelVault** is a 100% standalone Android app (Flutter + on-device `youtubedl-android` with `yt-dlp` and `ffmpeg`) for downloading **public Facebook and Instagram Reels** up to **1080p MP4** straight to your phone's Gallery — with **no PC or server required**.
+**ReelVault** is a lightweight (~18–22 MB) Flutter Android app paired with a free cloud FastAPI + `yt-dlp` + `ffmpeg` backend for downloading public **Facebook and Instagram Reels** in **1080p MP4** or **Audio-Only MP3** — working 24/7 even when your PC is off.
 
-## Features
-- **100% On-Device**: Works anywhere over Wi-Fi or mobile data even when your PC is off.
-- **Up to 1080p Full HD**: Automatically selects and merges the best video + audio stream up to 1080p into an Android-compatible MP4.
-- **Android Share Intent**: Tap **Share → ReelVault** directly inside Facebook or Instagram to auto-load and preview the Reel.
-- **Direct Gallery Save**: Saves videos into your phone's Gallery (`Movies/ReelVault`) using modern Android MediaStore APIs.
-- **Built-in `yt-dlp` Updater**: Update the extractor right from the app's Settings sheet if Facebook/Instagram changes its format.
-- **Dark-First Material 3 UI**: Deep charcoal theme with purple/indigo accent (plus Light and Auto theme modes).
+## 1. Deploy the Free Backend on Render (2 minutes)
+1. Go to [dashboard.render.com](https://dashboard.render.com) and sign in with GitHub.
+2. Click **New + → Blueprint** (or **Web Service**), select your **`reelvault`** repository, and click **Apply** (`render.yaml` automatically configures the free Docker service).
+3. Copy your live backend URL once deployed (e.g., `https://reelvault-api.onrender.com`).
 
-## How to Build & Download the APK (No Local Android SDK Needed)
-
-1. Create a new repository on GitHub (public or private).
-2. Push this `reelvault` folder to GitHub:
-   ```powershell
-   cd c:\Users\pc\Desktop\SalmanAi\reelvault
-   git init -b main
-   git add .
-   git commit -m "Initial ReelVault app"
-   git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO>.git
-   git push -u origin main
-   ```
-3. Open your GitHub repository → **Actions** tab → click the **Build ReelVault Android APK** workflow run.
-4. Once it completes (~3–5 minutes), download the **`ReelVault-release-apks`** artifact zip.
-5. Unzip and transfer **`app-arm64-v8a-release.apk`** (for modern Android phones) to your phone and install it.
-
-## Note on Public Reels
-ReelVault only supports publicly accessible Facebook and Instagram Reels. Private posts or Reels behind a login wall cannot be downloaded.
+## 2. Download & Install the Lightweight APK
+1. Open the **Actions** tab in your GitHub repository → download **`ReelVault-arm64-apk`** (~18–22 MB).
+2. Install `app-release.apk` on your Android phone.
+3. Open **Settings** (top-right) → paste your Render URL → tap **Save & Test Connection**.
+4. Paste or share any public Facebook or Instagram Reel link → tap **Save Video** (Gallery `Movies/ReelVault`) or **Save Audio Only (MP3)** (`Music/ReelVault`).

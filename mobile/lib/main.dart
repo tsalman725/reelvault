@@ -37,6 +37,7 @@ class ReelVaultApp extends StatefulWidget {
 
 class _ReelVaultAppState extends State<ReelVaultApp> {
   late ThemeMode _themeMode;
+  late final ReelExtractorService _extractorService;
   late final HomeViewModel _homeViewModel;
   late final ShareIntentService _shareIntentService;
 
@@ -44,9 +45,11 @@ class _ReelVaultAppState extends State<ReelVaultApp> {
   void initState() {
     super.initState();
     _themeMode = widget.initialThemeMode;
+    _extractorService = ReelExtractorService();
     final repository = DefaultReelRepository(
-      extractorService: ReelExtractorService(),
+      extractorService: _extractorService,
       gallerySaverService: GallerySaverService(),
+      settingsService: widget.settingsService,
     );
     _homeViewModel = HomeViewModel(repository: repository);
     _shareIntentService = ShareIntentService();
@@ -60,6 +63,7 @@ class _ReelVaultAppState extends State<ReelVaultApp> {
   @override
   void dispose() {
     _homeViewModel.dispose();
+    _extractorService.dispose();
     _shareIntentService.dispose();
     super.dispose();
   }

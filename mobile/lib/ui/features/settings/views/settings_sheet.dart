@@ -20,22 +20,31 @@ class SettingsSheet extends StatefulWidget {
 
 class _SettingsSheetState extends State<SettingsSheet> {
   late ThemeMode _selectedMode;
+  late final TextEditingController _serverController;
 
   @override
   void initState() {
     super.initState();
     _selectedMode = widget.currentThemeMode;
-    widget.viewModel.loadEngineVersion();
+    _serverController =
+        TextEditingController(text: widget.viewModel.serverUrl);
+  }
+
+  @override
+  void dispose() {
+    _serverController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + bottomInset),
         child: ListenableBuilder(
           listenable: widget.viewModel,
           builder: (context, _) {
@@ -61,6 +70,75 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   ),
                 ),
                 const SizedBox(height: 20),
+                Text(
+                  'Cloud Backend Server',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _serverController,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Backend URL',
+                            hintText: 'https://reelvault-api.onrender.com',
+                            prefixIcon: Icon(Icons.cloud_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Enter your free Render backend URL so ReelVault works 24/7 even when your PC is off.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.icon(
+                          onPressed: widget.viewModel.isTestingServer
+                              ? null
+                              : () => widget.viewModel.saveAndTestServerUrl(
+                                    _serverController.text,
+                                  ),
+                          icon: widget.viewModel.isTestingServer
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.check_circle_outline_rounded),
+                          label: Text(
+                            widget.viewModel.isTestingServer
+                                ? 'Connecting...'
+                                : 'Save & Test Connection',
+                          ),
+                        ),
+                        if (widget.viewModel.serverStatusMessage != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            widget.viewModel.serverStatusMessage!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: widget.viewModel.serverConnected
+                                  ? const Color(0xFF34D399)
+                                  : colorScheme.error,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
                 Text(
                   'Appearance',
                   style: theme.textTheme.titleSmall?.copyWith(
@@ -94,145 +172,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       setState(() => _selectedMode = next);
                       widget.onThemeModeChanged(next);
                     },
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'Instagram Session (Fixes Rate Limits)',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Instagram Account',
-                              style: TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            Text(
-                              widget.viewModel.isInstagramConnected
-                                  ? 'Connected'
-                                  : 'Not signed in',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: widget.viewModel.isInstagramConnected
-                                    ? const Color(0xFF34D399)
-                                    : colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Instagram blocks anonymous downloads on most networks. Sign in privately on your phone to save public Instagram Reels in 1080p.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        if (widget.viewModel.isInstagramConnected)
-                          OutlinedButton.icon(
-                            onPressed: widget.viewModel.signOutInstagram,
-                            icon: const Icon(Icons.logout_rounded),
-                            label: const Text('Sign Out / Clear Session'),
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(48),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                          )
-                        else
-                          FilledButton.icon(
-                            onPressed: () async {
-                              await widget.viewModel.signInInstagram();
-                            },
-                            icon: const Icon(Icons.login_rounded),
-                            label: const Text('Sign in to Instagram'),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'On-Device Extractor Engine',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'yt-dlp version',
-                              style: TextStyle(fontWeight: FontWeight.w500),
-                            ),
-                            Text(
-                              widget.viewModel.engineVersion,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colorScheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'If Facebook or Instagram changes their video format, tap below to update the built-in extractor without reinstalling the app.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.icon(
-                          onPressed: widget.viewModel.isUpdatingEngine
-                              ? null
-                              : widget.viewModel.updateExtractorEngine,
-                          icon: widget.viewModel.isUpdatingEngine
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.system_update_alt_rounded),
-                          label: Text(
-                            widget.viewModel.isUpdatingEngine
-                                ? 'Updating yt-dlp...'
-                                : 'Update Extractor (yt-dlp)',
-                          ),
-                        ),
-                        if (widget.viewModel.engineUpdateMessage != null) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            widget.viewModel.engineUpdateMessage!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colorScheme.secondary,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
                   ),
                 ),
               ],
