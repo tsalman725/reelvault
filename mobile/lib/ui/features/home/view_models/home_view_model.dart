@@ -71,6 +71,7 @@ class HomeViewModel extends ChangeNotifier {
   String? get detectedClipboardUrl => _detectedClipboardUrl;
 
   String? _dismissedClipboardUrl;
+  bool _disposed = false;
 
   bool get isBusy =>
       _status == HomeStatus.fetchingPreview ||
@@ -78,7 +79,9 @@ class HomeViewModel extends ChangeNotifier {
 
   Future<void> _initialize() async {
     _serverUrl = await _repository.getServerUrl();
+    if (_disposed) return;
     _history = await _repository.loadHistory();
+    if (_disposed) return;
     notifyListeners();
   }
 
@@ -283,6 +286,7 @@ class HomeViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _progressSubscription?.cancel();
     super.dispose();
   }
