@@ -329,7 +329,8 @@ class _HomeViewState extends State<HomeView> {
                   Image.network(
                     preview.thumbnailUrl!,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _thumbnailPlaceholder(),
+                    errorBuilder: (context, error, stackTrace) =>
+                        _thumbnailPlaceholder(),
                   )
                 else
                   _thumbnailPlaceholder(),

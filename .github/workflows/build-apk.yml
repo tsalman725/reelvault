@@ -34,6 +34,7 @@ jobs:
         working-directory: mobile
         run: |
           flutter create --platforms=android --org com.reelvault --project-name reelvault .
+          rm -f test/widget_test.dart
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/reelvault/reelvault
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/reelvault/reelvault/MainActivity.kt
