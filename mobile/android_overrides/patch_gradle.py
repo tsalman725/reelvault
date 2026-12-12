@@ -23,7 +23,23 @@ def patch_kts(content: str) -> str:
         content,
     )
 
-    # 2. Add youtubedl-android dependencies if missing
+    # 2. Enable legacy JNI packaging (required by youtubedl-android on AGP 8+)
+    if "useLegacyPackaging" not in content:
+        packaging_block = (
+            "\n    packaging {\n"
+            "        jniLibs {\n"
+            "            useLegacyPackaging = true\n"
+            "        }\n"
+            "    }"
+        )
+        content = re.sub(
+            r"(android\s*\{)",
+            r"\1" + packaging_block,
+            content,
+            count=1,
+        )
+
+    # 3. Add youtubedl-android dependencies if missing
     if YTDLP_LIB not in content:
         dep_block = (
             "\ndependencies {\n"
@@ -54,7 +70,23 @@ def patch_groovy(content: str) -> str:
         content,
     )
 
-    # 2. Add youtubedl-android dependencies if missing
+    # 2. Enable legacy JNI packaging (required by youtubedl-android on AGP 8+)
+    if "useLegacyPackaging" not in content:
+        packaging_block = (
+            "\n    packagingOptions {\n"
+            "        jniLibs {\n"
+            "            useLegacyPackaging = true\n"
+            "        }\n"
+            "    }"
+        )
+        content = re.sub(
+            r"(android\s*\{)",
+            r"\1" + packaging_block,
+            content,
+            count=1,
+        )
+
+    # 3. Add youtubedl-android dependencies if missing
     if YTDLP_LIB not in content:
         dep_block = (
             "\ndependencies {\n"
