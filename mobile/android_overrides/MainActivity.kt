@@ -1,9 +1,25 @@
 package com.reelvault.reelvault
 
+import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -13,6 +29,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -35,6 +52,13 @@ class MainActivity : FlutterActivity() {
     private var progressSink: EventChannel.EventSink? = null
     private var pendingSharedText: String? = null
     private val directVideoCache = ConcurrentHashMap<String, String>()
+
+    private fun igCookiesFile(): File = File(filesDir, "ig_cookies.txt")
+
+    private fun hasValidInstagramCookies(): Boolean {
+        val file = igCookiesFile()
+        return file.exists() && file.length() > 30 && file.readText().contains("sessionid")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +130,7 @@ class MainActivity : FlutterActivity() {
                         val url = call.argument<String>("url")
                         val outputDir = call.argument<String>("outputDir")
                         val maxHeight = call.argument<Int>("maxHeight") ?: 1080
+                        val audioOnly = call.argument<Boolean>("audioOnly") ?: false
                         if (url.isNullOrBlank() || outputDir.isNullOrBlank()) {
                             result.error("INVALID_ARGS", "URL and outputDir are required.", null)
                             return@setMethodCallHandler
@@ -113,8 +138,13 @@ class MainActivity : FlutterActivity() {
                         executor.execute {
                             try {
                                 ensureEngineInitialized()
-                                val filePath = downloadReelToFile(url, outputDir, maxHeight)
-                                mainHandler.post { result.success(filePath) }
+                                if (audioOnly) {
+                                    val savedName = downloadAudioAndSaveToMusic(url, outputDir)
+                                    mainHandler.post { result.success(savedName) }
+                                } else {
+                                    val filePath = downloadReelToFile(url, outputDir, maxHeight)
+                                    mainHandler.post { result.success(filePath) }
+                                }
                             } catch (e: Throwable) {
                                 mainHandler.post {
                                     result.error(
@@ -165,9 +195,154 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "hasInstagramSession" -> {
+                        result.success(hasValidInstagramCookies())
+                    }
+
+                    "signInInstagram" -> {
+                        mainHandler.post {
+                            showInstagramLoginDialog(result)
+                        }
+                    }
+
+                    "signOutInstagram" -> {
+                        val file = igCookiesFile()
+                        if (file.exists()) file.delete()
+                        CookieManager.getInstance().removeAllCookies(null)
+                        CookieManager.getInstance().flush()
+                        result.success(true)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showInstagramLoginDialog(pendingResult: MethodChannel.Result) {
+        var replied = false
+        fun finishWith(success: Boolean) {
+            if (!replied) {
+                replied = true
+                pendingResult.success(success)
+            }
+        }
+
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0E0F14"))
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(24, 20, 24, 20)
+            setBackgroundColor(Color.parseColor("#171923"))
+        }
+
+        val titleView = TextView(this).apply {
+            text = "Sign in to Instagram"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val cancelBtn = Button(this).apply {
+            text = "Cancel"
+            setOnClickListener {
+                dialog.dismiss()
+                finishWith(false)
+            }
+        }
+
+        val doneBtn = Button(this).apply {
+            text = "Save"
+            setOnClickListener {
+                val saved = exportInstagramCookiesToFile()
+                dialog.dismiss()
+                finishWith(saved)
+            }
+        }
+
+        topBar.addView(titleView)
+        topBar.addView(cancelBtn)
+        topBar.addView(doneBtn)
+
+        val webView = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.userAgentString =
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+        }
+
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean = false
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val cookies = cookieManager.getCookie("https://www.instagram.com") ?: ""
+                if (cookies.contains("sessionid=")) {
+                    if (exportInstagramCookiesToFile()) {
+                        dialog.dismiss()
+                        finishWith(true)
+                    }
+                }
+            }
+        }
+
+        root.addView(topBar)
+        root.addView(webView)
+        dialog.setContentView(root)
+        dialog.setOnCancelListener { finishWith(false) }
+        dialog.setOnDismissListener {
+            webView.destroy()
+            finishWith(hasValidInstagramCookies())
+        }
+
+        webView.loadUrl("https://www.instagram.com/accounts/login/")
+        dialog.show()
+    }
+
+    private fun exportInstagramCookiesToFile(): Boolean {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.flush()
+        val rawCookies = cookieManager.getCookie("https://www.instagram.com") ?: return false
+        if (!rawCookies.contains("sessionid=")) return false
+
+        val sb = StringBuilder()
+        sb.append("# Netscape HTTP Cookie File\n")
+        for (pair in rawCookies.split(";")) {
+            val trimmed = pair.trim()
+            val eqIdx = trimmed.indexOf('=')
+            if (eqIdx <= 0) continue
+            val name = trimmed.substring(0, eqIdx).trim()
+            val value = trimmed.substring(eqIdx + 1).trim()
+            sb.append(".instagram.com\tTRUE\t/\tTRUE\t2147483647\t")
+                .append(name)
+                .append('\t')
+                .append(value)
+                .append('\n')
+        }
+        igCookiesFile().writeText(sb.toString())
+        return hasValidInstagramCookies()
     }
 
     private fun handleShareIntent(intent: Intent?, notifyFlutter: Boolean) {
@@ -195,8 +370,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun attachInstagramCookiesIfNeeded(request: YoutubeDLRequest, url: String) {
+        if (isInstagramUrl(url) && hasValidInstagramCookies()) {
+            request.addOption("--cookies", igCookiesFile().absolutePath)
+        }
+    }
+
     private fun extractReelMetadata(url: String): Map<String, Any?> {
-        if (isInstagramUrl(url)) {
+        if (isInstagramUrl(url) && !hasValidInstagramCookies()) {
             val embedResult = runCatching { extractInstagramEmbed(url) }.getOrNull()
             if (embedResult != null) {
                 return embedResult
@@ -204,6 +385,7 @@ class MainActivity : FlutterActivity() {
         }
 
         val request = YoutubeDLRequest(url)
+        attachInstagramCookiesIfNeeded(request, url)
         request.addOption("--dump-single-json")
         request.addOption("--no-warnings")
         request.addOption("--no-playlist")
@@ -269,11 +451,13 @@ class MainActivity : FlutterActivity() {
             dir.mkdirs()
         }
 
-        val cachedDirectUrl = directVideoCache[url]
-        if (!cachedDirectUrl.isNullOrBlank()) {
-            val directPath = runCatching { downloadDirectMp4(cachedDirectUrl, dir) }.getOrNull()
-            if (directPath != null) {
-                return directPath
+        if (!hasValidInstagramCookies()) {
+            val cachedDirectUrl = directVideoCache[url]
+            if (!cachedDirectUrl.isNullOrBlank()) {
+                val directPath = runCatching { downloadDirectMp4(cachedDirectUrl, dir) }.getOrNull()
+                if (directPath != null) {
+                    return directPath
+                }
             }
         }
 
@@ -283,6 +467,7 @@ class MainActivity : FlutterActivity() {
             "bv*[height<=$maxHeight][ext=mp4]+ba[ext=m4a]/b[height<=$maxHeight][ext=mp4]/bv*[height<=$maxHeight]+ba/b[height<=$maxHeight]/best"
 
         val request = YoutubeDLRequest(url)
+        attachInstagramCookiesIfNeeded(request, url)
         request.addOption("-f", formatSelector)
         request.addOption("--merge-output-format", "mp4")
         request.addOption("--no-playlist")
@@ -313,14 +498,80 @@ class MainActivity : FlutterActivity() {
         return producedFile.absolutePath
     }
 
-    private fun emitProgress(progress: Float, status: String) {
-        mainHandler.post {
-            progressSink?.success(
-                mapOf(
-                    "progress" to progress.toDouble(),
-                    "status" to status
-                )
+    private fun downloadAudioAndSaveToMusic(url: String, outputDir: String): String {
+        val dir = File(outputDir)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+
+        val prefix = "reel_audio_${System.currentTimeMillis()}"
+        val outputTemplate = File(dir, "$prefix.%(ext)s").absolutePath
+
+        val request = YoutubeDLRequest(url)
+        attachInstagramCookiesIfNeeded(request, url)
+        request.addOption("-f", "bestaudio/best")
+        request.addOption("-x")
+        request.addOption("--audio-format", "mp3")
+        request.addOption("--audio-quality", "0")
+        request.addOption("--no-playlist")
+        request.addOption("--no-warnings")
+        request.addOption("-o", outputTemplate)
+
+        emitProgress(-1f, "Downloading audio stream...")
+
+        YoutubeDL.getInstance().execute(request, prefix) { progress, etaInSeconds, line ->
+            val status = when {
+                line.contains("[ExtractAudio]", ignoreCase = true) ||
+                    line.contains("ffmpeg", ignoreCase = true) ->
+                    "Converting audio to MP3..."
+                progress >= 0f -> {
+                    val etaPart = if (etaInSeconds > 0) " • ${etaInSeconds}s left" else ""
+                    "Downloading audio ${progress.toInt()}%$etaPart"
+                }
+                else -> "Preparing audio..."
+            }
+            emitProgress(progress, status)
+        }
+
+        val producedFile = dir.listFiles()
+            ?.firstOrNull { it.isFile && it.name.startsWith(prefix) && !it.name.endsWith(".part") }
+            ?: throw IllegalStateException("Audio download finished, but output MP3 file was not found.")
+
+        emitProgress(100f, "Saving to Music/ReelVault...")
+        val displayName = "ReelVault_${System.currentTimeMillis()}.mp3"
+        saveAudioToMediaStore(producedFile, displayName)
+        producedFile.delete()
+        return displayName
+    }
+
+    private fun saveAudioToMediaStore(sourceFile: File, displayName: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/ReelVault")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val resolver = applicationContext.contentResolver
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create audio file in Music/ReelVault.")
+
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out)
+                }
+            } ?: throw IllegalStateException("Could not open audio output stream.")
+
+            values.clear()
+            values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        } else {
+            val musicDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                "ReelVault"
             )
+            if (!musicDir.exists()) musicDir.mkdirs()
+            sourceFile.copyTo(File(musicDir, displayName), overwrite = true)
         }
     }
 
@@ -502,16 +753,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun emitProgress(progress: Float, status: String) {
+        mainHandler.post {
+            progressSink?.success(
+                mapOf(
+                    "progress" to progress.toDouble(),
+                    "status" to status
+                )
+            )
+        }
+    }
+
     private fun friendlyErrorMessage(e: Throwable): String {
         val raw = e.message ?: e.javaClass.simpleName
         return when {
             raw.contains("403", ignoreCase = true) && raw.contains("github", ignoreCase = true) ->
                 "GitHub API rate limit reached on this network. Try again on mobile data or later."
-            raw.contains("rate-limit", ignoreCase = true) ->
-                "Instagram temporarily rate-limited this IP. Wait a minute or switch between Wi-Fi and mobile data."
-            raw.contains("login", ignoreCase = true) ||
+            raw.contains("rate-limit", ignoreCase = true) ||
+                raw.contains("login", ignoreCase = true) ||
                 raw.contains("private", ignoreCase = true) ->
-                "Instagram requested login for this link. Make sure the Reel is public (or try switching Wi-Fi/mobile data)."
+                "Instagram requires sign-in for this Reel. Open Settings (top-right) -> Sign in to Instagram, then try again."
             raw.contains("Unsupported URL", ignoreCase = true) ->
                 "Unsupported link. Please paste a direct Facebook or Instagram Reel URL."
             else -> raw.lines().lastOrNull { it.isNotBlank() } ?: raw

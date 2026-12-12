@@ -56,6 +56,9 @@ class HomeViewModel extends ChangeNotifier {
   String? _engineUpdateMessage;
   String? get engineUpdateMessage => _engineUpdateMessage;
 
+  bool _isInstagramConnected = false;
+  bool get isInstagramConnected => _isInstagramConnected;
+
   bool get isBusy =>
       _status == HomeStatus.fetchingPreview ||
       _status == HomeStatus.downloading;
@@ -160,8 +163,52 @@ class HomeViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> downloadCurrentAudio() async {
+    final targetUrl =
+        _preview?.sourceUrl ?? ReelMetadata.extractSupportedUrl(_inputUrl);
+    if (targetUrl == null) {
+      _errorMessage = 'Fetch a Reel preview before downloading audio.';
+      _status = HomeStatus.error;
+      notifyListeners();
+      return;
+    }
+
+    _errorMessage = null;
+    _successMessage = null;
+    _downloadProgress = null;
+    _progressLabel = 'Extracting MP3 audio...';
+    _status = HomeStatus.downloading;
+    notifyListeners();
+
+    try {
+      await _repository.downloadAudioToMusic(targetUrl);
+      _downloadProgress = 1.0;
+      _progressLabel = 'Saved MP3 audio!';
+      _successMessage = 'Saved MP3 audio to Music/ReelVault';
+      _status = HomeStatus.saved;
+    } catch (e) {
+      _errorMessage = _cleanError(e);
+      _status = HomeStatus.error;
+    }
+    notifyListeners();
+  }
+
   Future<void> loadEngineVersion() async {
     _engineVersion = await _repository.getEngineVersion();
+    _isInstagramConnected = await _repository.hasInstagramSession();
+    notifyListeners();
+  }
+
+  Future<bool> signInInstagram() async {
+    final connected = await _repository.signInInstagram();
+    _isInstagramConnected = connected || await _repository.hasInstagramSession();
+    notifyListeners();
+    return _isInstagramConnected;
+  }
+
+  Future<void> signOutInstagram() async {
+    await _repository.signOutInstagram();
+    _isInstagramConnected = false;
     notifyListeners();
   }
 

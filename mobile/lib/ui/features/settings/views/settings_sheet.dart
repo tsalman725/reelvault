@@ -34,7 +34,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final colorScheme = theme.colorScheme;
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         child: ListenableBuilder(
           listenable: widget.viewModel,
@@ -94,6 +94,73 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       setState(() => _selectedMode = next);
                       widget.onThemeModeChanged(next);
                     },
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  'Instagram Session (Fixes Rate Limits)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Instagram Account',
+                              style: TextStyle(fontWeight: FontWeight.w500),
+                            ),
+                            Text(
+                              widget.viewModel.isInstagramConnected
+                                  ? 'Connected'
+                                  : 'Not signed in',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: widget.viewModel.isInstagramConnected
+                                    ? const Color(0xFF34D399)
+                                    : colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Instagram blocks anonymous downloads on most networks. Sign in privately on your phone to save public Instagram Reels in 1080p.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        if (widget.viewModel.isInstagramConnected)
+                          OutlinedButton.icon(
+                            onPressed: widget.viewModel.signOutInstagram,
+                            icon: const Icon(Icons.logout_rounded),
+                            label: const Text('Sign Out / Clear Session'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(48),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          )
+                        else
+                          FilledButton.icon(
+                            onPressed: () async {
+                              await widget.viewModel.signInInstagram();
+                            },
+                            icon: const Icon(Icons.login_rounded),
+                            label: const Text('Sign in to Instagram'),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),

@@ -18,7 +18,9 @@ class FakeReelRepository implements ReelRepository {
 
   String? lastFetchedUrl;
   String? lastDownloadedUrl;
+  String? lastDownloadedAudioUrl;
   int? lastMaxHeight;
+  bool instagramConnected = false;
 
   @override
   Stream<DownloadProgressEvent> get progressStream =>
@@ -60,10 +62,33 @@ class FakeReelRepository implements ReelRepository {
   }
 
   @override
+  Future<String> downloadAudioToMusic(String url) async {
+    lastDownloadedAudioUrl = url;
+    if (shouldFailDownload) {
+      throw Exception('Audio extraction failed.');
+    }
+    return 'ReelVault_123.mp3';
+  }
+
+  @override
   Future<String> getEngineVersion() async => '2026.04.01';
 
   @override
   Future<String> updateExtractor() async => 'yt-dlp is already up to date.';
+
+  @override
+  Future<bool> hasInstagramSession() async => instagramConnected;
+
+  @override
+  Future<bool> signInInstagram() async {
+    instagramConnected = true;
+    return true;
+  }
+
+  @override
+  Future<void> signOutInstagram() async {
+    instagramConnected = false;
+  }
 
   void dispose() {
     progressController.close();
@@ -118,6 +143,28 @@ void main() {
 
     expect(vm.status, HomeStatus.previewReady);
     expect(repo.lastFetchedUrl, 'https://www.facebook.com/reel/987654321');
+
+    vm.dispose();
+    repo.dispose();
+  });
+
+  test('downloads audio-only MP3 and toggles Instagram session', () async {
+    final repo = FakeReelRepository();
+    final vm = HomeViewModel(repository: repo);
+
+    vm.updateInputUrl('https://www.instagram.com/reel/AUDIO123/');
+    await vm.fetchPreview();
+    await vm.downloadCurrentAudio();
+
+    expect(vm.status, HomeStatus.saved);
+    expect(repo.lastDownloadedAudioUrl, 'https://www.instagram.com/reel/AUDIO123/');
+    expect(vm.successMessage, contains('MP3'));
+
+    expect(vm.isInstagramConnected, isFalse);
+    await vm.signInInstagram();
+    expect(vm.isInstagramConnected, isTrue);
+    await vm.signOutInstagram();
+    expect(vm.isInstagramConnected, isFalse);
 
     vm.dispose();
     repo.dispose();

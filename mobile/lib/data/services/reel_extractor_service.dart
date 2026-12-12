@@ -62,6 +62,7 @@ class ReelExtractorService {
     required String url,
     required String outputDir,
     int maxHeight = 1080,
+    bool audioOnly = false,
   }) async {
     try {
       final filePath = await _methodChannel.invokeMethod<String>(
@@ -70,10 +71,15 @@ class ReelExtractorService {
           'url': url,
           'outputDir': outputDir,
           'maxHeight': maxHeight,
+          'audioOnly': audioOnly,
         },
       );
       if (filePath == null || filePath.isEmpty) {
-        throw Exception('Download finished without producing a video file.');
+        throw Exception(
+          audioOnly
+              ? 'Download finished without producing an MP3 file.'
+              : 'Download finished without producing a video file.',
+        );
       }
       return filePath;
     } on PlatformException catch (e) {
@@ -98,5 +104,29 @@ class ReelExtractorService {
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'Failed to update yt-dlp.');
     }
+  }
+
+  Future<bool> hasInstagramSession() async {
+    try {
+      final connected =
+          await _methodChannel.invokeMethod<bool>('hasInstagramSession');
+      return connected ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> signInInstagram() async {
+    try {
+      final signedIn =
+          await _methodChannel.invokeMethod<bool>('signInInstagram');
+      return signedIn ?? false;
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Instagram sign-in failed.');
+    }
+  }
+
+  Future<void> signOutInstagram() async {
+    await _methodChannel.invokeMethod<bool>('signOutInstagram');
   }
 }

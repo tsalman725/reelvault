@@ -9,8 +9,12 @@ abstract class ReelRepository {
   Stream<DownloadProgressEvent> get progressStream;
   Future<ReelMetadata> fetchReelPreview(String url);
   Future<void> downloadAndSaveToGallery(String url, {int maxHeight = 1080});
+  Future<String> downloadAudioToMusic(String url);
   Future<String> getEngineVersion();
   Future<String> updateExtractor();
+  Future<bool> hasInstagramSession();
+  Future<bool> signInInstagram();
+  Future<void> signOutInstagram();
 }
 
 class DefaultReelRepository implements ReelRepository {
@@ -53,8 +57,32 @@ class DefaultReelRepository implements ReelRepository {
   }
 
   @override
+  Future<String> downloadAudioToMusic(String url) async {
+    final tempDir = await getTemporaryDirectory();
+    final workDir = Directory('${tempDir.path}/reelvault_downloads');
+    if (!await workDir.exists()) {
+      await workDir.create(recursive: true);
+    }
+
+    return _extractorService.downloadReel(
+      url: url,
+      outputDir: workDir.path,
+      audioOnly: true,
+    );
+  }
+
+  @override
   Future<String> getEngineVersion() => _extractorService.getEngineVersion();
 
   @override
   Future<String> updateExtractor() => _extractorService.updateYtDlp();
+
+  @override
+  Future<bool> hasInstagramSession() => _extractorService.hasInstagramSession();
+
+  @override
+  Future<bool> signInInstagram() => _extractorService.signInInstagram();
+
+  @override
+  Future<void> signOutInstagram() => _extractorService.signOutInstagram();
 }

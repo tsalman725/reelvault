@@ -35,13 +35,14 @@ def patch_kts(content: str) -> str:
             count=1,
         )
 
-    # 2. Enable legacy JNI packaging & preserve .zip.so archives (required by youtubedl-android)
+    # 2. Enable legacy JNI packaging, preserve .zip.so archives, and exclude non-arm64 ABIs
     if "useLegacyPackaging" not in content:
         packaging_block = (
             "\n    packaging {\n"
             "        jniLibs {\n"
             "            useLegacyPackaging = true\n"
             '            keepDebugSymbols += "**/*.zip.so"\n'
+            '            excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")\n'
             "        }\n"
             "    }"
         )
@@ -104,13 +105,14 @@ def patch_groovy(content: str) -> str:
             count=1,
         )
 
-    # 2. Enable legacy JNI packaging & preserve .zip.so archives (required by youtubedl-android)
+    # 2. Enable legacy JNI packaging, preserve .zip.so archives, and exclude non-arm64 ABIs
     if "useLegacyPackaging" not in content:
         packaging_block = (
             "\n    packagingOptions {\n"
             "        jniLibs {\n"
             "            useLegacyPackaging = true\n"
             "            keepDebugSymbols += '**/*.zip.so'\n"
+            "            excludes += ['lib/armeabi-v7a/**', 'lib/x86/**', 'lib/x86_64/**']\n"
             "        }\n"
             "    }"
         )

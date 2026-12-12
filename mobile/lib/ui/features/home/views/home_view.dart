@@ -428,8 +428,20 @@ class _HomeViewState extends State<HomeView> {
                       : const Icon(Icons.download_rounded),
                   label: Text(
                     isDownloading
-                        ? 'Saving to Gallery...'
-                        : 'Save to Gallery (${preview.qualityLabel})',
+                        ? 'Downloading...'
+                        : 'Save Video (${preview.qualityLabel})',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: isDownloading ? null : vm.downloadCurrentAudio,
+                  icon: const Icon(Icons.music_note_rounded, size: 20),
+                  label: const Text('Save Audio Only (MP3)'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
               ],
