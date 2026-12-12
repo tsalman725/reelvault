@@ -111,15 +111,15 @@ class FakeReelRepository implements ReelRepository {
 }
 
 void main() {
-  test('fetches YouTube Shorts, downloads 720p, and adds to history', () async {
+  test('fetches Facebook Reel, downloads 720p, and adds to history', () async {
     final repo = FakeReelRepository();
     final vm = HomeViewModel(repository: repo);
 
-    vm.updateInputUrl('https://www.youtube.com/shorts/abc123XYZ');
+    vm.updateInputUrl('https://www.facebook.com/reel/1234567890');
     await vm.fetchPreview();
 
     expect(vm.status, HomeStatus.previewReady);
-    expect(vm.preview?.platform, ReelPlatform.youtube);
+    expect(vm.preview?.platform, ReelPlatform.facebook);
 
     vm.selectDownloadOption(DownloadOption.p720);
     await vm.downloadSelected();

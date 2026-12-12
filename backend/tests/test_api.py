@@ -23,17 +23,17 @@ def test_health_endpoint() -> None:
 def test_extract_rejects_unsupported_host() -> None:
     resp = client.post("/api/v1/extract", json={"url": "https://example.com/video/123"})
     assert resp.status_code == 400
-    assert "YouTube Shorts" in resp.json()["detail"]
+    assert "Facebook Reels" in resp.json()["detail"]
 
 
-def test_extract_accepts_youtube_shorts_and_instagram_stories() -> None:
+def test_extract_accepts_facebook_and_instagram_stories() -> None:
     for sample_url in (
-        "https://www.youtube.com/shorts/abc123XYZ",
+        "https://www.facebook.com/reel/1234567890",
         "https://www.instagram.com/stories/creator/1234567890/",
     ):
         fake_meta = {
             "id": "demo",
-            "platform": "YouTube" if "youtube" in sample_url else "Instagram",
+            "platform": "Facebook" if "facebook" in sample_url else "Instagram",
             "title": "Demo Clip",
             "uploader": "creator",
             "durationSeconds": 15,

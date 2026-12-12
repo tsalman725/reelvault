@@ -1,14 +1,12 @@
 enum ReelPlatform {
   facebook,
   instagram,
-  youtube,
   unknown;
 
   String get displayName => switch (this) {
         ReelPlatform.facebook => 'Facebook',
         ReelPlatform.instagram => 'Instagram',
-        ReelPlatform.youtube => 'YouTube Shorts',
-        ReelPlatform.unknown => 'Media',
+        ReelPlatform.unknown => 'Reel',
       };
 
   static ReelPlatform fromString(String? value) {
@@ -18,9 +16,6 @@ enum ReelPlatform {
     }
     if (normalized.contains('instagram') || normalized.contains('instagr')) {
       return ReelPlatform.instagram;
-    }
-    if (normalized.contains('youtube') || normalized.contains('youtu.be')) {
-      return ReelPlatform.youtube;
     }
     return ReelPlatform.unknown;
   }
@@ -156,8 +151,6 @@ class ReelMetadata {
       'fb.com',
       'instagram.com',
       'instagr.am',
-      'youtube.com',
-      'youtu.be',
     ];
     for (final domain in allowedDomains) {
       if (normalized == domain || normalized.endsWith('.$domain')) {

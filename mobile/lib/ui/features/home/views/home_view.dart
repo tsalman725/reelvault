@@ -307,14 +307,14 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Download Reels, Stories & Shorts',
+              'Download Reels & Stories',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              'Supports Facebook Reels, Instagram Reels & Stories, and YouTube Shorts.',
+              'Supports Facebook Reels and Instagram Reels & Stories in HD or MP3.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -328,7 +328,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
               onChanged: vm.updateInputUrl,
               onSubmitted: (_) => vm.fetchPreview(),
               decoration: InputDecoration(
-                hintText: 'Paste Facebook, Instagram, or YouTube Shorts link',
+                hintText: 'Paste Facebook or Instagram Reel/Story link',
                 prefixIcon: const Icon(Icons.link_rounded),
                 suffixIcon: _urlController.text.isNotEmpty
                     ? IconButton(
@@ -818,7 +818,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
             Text(
-              '1. Copy any Facebook Reel, Instagram Reel/Story, or YouTube Shorts link (or tap Share -> ReelVault).\n'
+              '1. Copy any Facebook Reel or Instagram Reel/Story link (or tap Share -> ReelVault).\n'
               '2. Pick 1080p, 720p, 480p MP4, or MP3 Audio.\n'
               '3. Play, share, or manage saved clips anytime from the History tab.',
               style: theme.textTheme.bodySmall?.copyWith(

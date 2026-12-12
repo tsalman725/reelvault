@@ -172,7 +172,7 @@ class HomeViewModel extends ChangeNotifier {
     final extracted = ReelMetadata.extractSupportedUrl(sharedText);
     if (extracted == null) {
       _errorMessage =
-          'No supported Facebook, Instagram, or YouTube Shorts link found.';
+          'No supported Facebook or Instagram Reel/Story link found.';
       _status = HomeStatus.error;
       notifyListeners();
       return;
@@ -188,7 +188,7 @@ class HomeViewModel extends ChangeNotifier {
     final extractedUrl = ReelMetadata.extractSupportedUrl(_inputUrl);
     if (extractedUrl == null) {
       _errorMessage =
-          'Please paste a valid Facebook, Instagram Reel/Story, or YouTube Shorts link.';
+          'Please paste a valid Facebook Reel or Instagram Reel/Story link.';
       _status = HomeStatus.error;
       notifyListeners();
       return;

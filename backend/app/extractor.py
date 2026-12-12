@@ -17,8 +17,6 @@ ALLOWED_DOMAINS = (
     "fb.com",
     "instagram.com",
     "instagr.am",
-    "youtube.com",
-    "youtu.be",
 )
 
 
@@ -39,7 +37,7 @@ def validate_reel_url(url: str) -> str:
     host = parsed.hostname.lower() if parsed.hostname else ""
     if not any(host == d or host.endswith(f".{d}") for d in ALLOWED_DOMAINS):
         raise UnsupportedUrlError(
-            "Only Facebook Reels, Instagram Reels/Stories, and YouTube Shorts links are supported."
+            "Only Facebook Reels and Instagram Reels/Stories links are supported."
         )
     return cleaned
 
@@ -217,6 +215,6 @@ def _friendly_error(raw: str) -> str:
             "Make sure the Reel is public."
         )
     if "unsupported url" in lower:
-        return "Unsupported link. Please paste a Facebook, Instagram, or YouTube Shorts URL."
+        return "Unsupported link. Please paste a Facebook or Instagram Reel/Story URL."
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
     return lines[-1] if lines else "Failed to process Reel."
