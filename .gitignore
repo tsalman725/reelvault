@@ -1,0 +1,20 @@
+# Flutter & Dart
+mobile/.dart_tool/
+mobile/.packages
+mobile/build/
+mobile/android/
+mobile/ios/
+mobile/linux/
+mobile/macos/
+mobile/web/
+mobile/windows/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db

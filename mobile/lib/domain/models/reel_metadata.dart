@@ -1,0 +1,151 @@
+enum ReelPlatform {
+  facebook,
+  instagram,
+  unknown;
+
+  String get displayName => switch (this) {
+        ReelPlatform.facebook => 'Facebook',
+        ReelPlatform.instagram => 'Instagram',
+        ReelPlatform.unknown => 'Reel',
+      };
+
+  static ReelPlatform fromString(String? value) {
+    final normalized = (value ?? '').toLowerCase();
+    if (normalized.contains('facebook') || normalized.contains('fb')) {
+      return ReelPlatform.facebook;
+    }
+    if (normalized.contains('instagram') || normalized.contains('instagr')) {
+      return ReelPlatform.instagram;
+    }
+    return ReelPlatform.unknown;
+  }
+}
+
+class ReelMetadata {
+  const ReelMetadata({
+    required this.id,
+    required this.platform,
+    required this.title,
+    required this.uploader,
+    required this.durationSeconds,
+    required this.thumbnailUrl,
+    required this.width,
+    required this.height,
+    required this.qualityLabel,
+    required this.sourceUrl,
+  });
+
+  final String id;
+  final ReelPlatform platform;
+  final String title;
+  final String uploader;
+  final int durationSeconds;
+  final String? thumbnailUrl;
+  final int width;
+  final int height;
+  final String qualityLabel;
+  final String sourceUrl;
+
+  factory ReelMetadata.fromJson(Map<String, dynamic> json) {
+    final sourceUrl = (json['sourceUrl'] as String?) ?? '';
+    final rawPlatform = (json['platform'] as String?) ?? sourceUrl;
+    final height = _parseInt(json['height']);
+    final width = _parseInt(json['width']);
+    final providedLabel = (json['qualityLabel'] as String?)?.trim() ?? '';
+
+    return ReelMetadata(
+      id: (json['id'] as String?) ?? 'reel',
+      platform: ReelPlatform.fromString(rawPlatform),
+      title: ((json['title'] as String?)?.trim().isNotEmpty ?? false)
+          ? (json['title'] as String).trim()
+          : 'Untitled Reel',
+      uploader: ((json['uploader'] as String?)?.trim().isNotEmpty ?? false)
+          ? (json['uploader'] as String).trim()
+          : 'Unknown Creator',
+      durationSeconds: _parseInt(json['durationSeconds']),
+      thumbnailUrl: (json['thumbnailUrl'] as String?)?.trim().isNotEmpty == true
+          ? (json['thumbnailUrl'] as String).trim()
+          : null,
+      width: width,
+      height: height,
+      qualityLabel:
+          providedLabel.isNotEmpty ? providedLabel : formatQualityLabel(height),
+      sourceUrl: sourceUrl,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'platform': platform.name,
+      'title': title,
+      'uploader': uploader,
+      'durationSeconds': durationSeconds,
+      'thumbnailUrl': thumbnailUrl,
+      'width': width,
+      'height': height,
+      'qualityLabel': qualityLabel,
+      'sourceUrl': sourceUrl,
+    };
+  }
+
+  String get formattedDuration {
+    if (durationSeconds <= 0) return '0:00';
+    final minutes = durationSeconds ~/ 60;
+    final seconds = durationSeconds % 60;
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  static int _parseInt(Object? value) {
+    if (value is int) return value;
+    if (value is double) return value.round();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  static String formatQualityLabel(int height) {
+    if (height >= 1080) return '1080p Full HD';
+    if (height >= 720) return '720p HD';
+    if (height >= 480) return '${height}p SD';
+    if (height > 0) return '${height}p';
+    return 'Best up to 1080p';
+  }
+
+  /// Extracts the first supported Facebook or Instagram URL from arbitrary
+  /// pasted or Android-shared text (which often includes captions).
+  static String? extractSupportedUrl(String rawText) {
+    final urlPattern = RegExp(r'https?://[^\s]+', caseSensitive: false);
+    final matches = urlPattern.allMatches(rawText);
+
+    for (final match in matches) {
+      final candidate = _cleanTrailingPunctuation(match.group(0) ?? '');
+      final uri = Uri.tryParse(candidate);
+      if (uri == null || uri.host.isEmpty) continue;
+      if (isSupportedHost(uri.host)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  static bool isSupportedHost(String host) {
+    final normalized = host.toLowerCase();
+    const allowedDomains = [
+      'facebook.com',
+      'fb.watch',
+      'fb.com',
+      'instagram.com',
+      'instagr.am',
+    ];
+    for (final domain in allowedDomains) {
+      if (normalized == domain || normalized.endsWith('.$domain')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _cleanTrailingPunctuation(String url) {
+    return url.replaceFirst(RegExp(r'[),.;!?]+$'), '');
+  }
+}
