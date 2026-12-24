@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import pathlib
+import re
 import shutil
 import tempfile
-from urllib.parse import urlparse
+import time
+from collections.abc import Callable
+from typing import TypeVar
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import yt_dlp
+from yt_dlp.networking import Request
+from yt_dlp.networking.impersonate import ImpersonateTarget
+
+logger = logging.getLogger("uvicorn.error")
+T = TypeVar("T")
 
 ALLOWED_DOMAINS = (
     "facebook.com",
@@ -18,6 +28,13 @@ ALLOWED_DOMAINS = (
     "instagram.com",
     "instagr.am",
 )
+INSTAGRAM_DOMAINS = ("instagram.com", "instagr.am")
+INSTAGRAM_MEDIA_PATH = re.compile(r"/(p|tv|reels?)/(?!audio(?:/|$))([A-Za-z0-9_-]+)")
+
+SOCKET_TIMEOUT_SECONDS = 15
+RETRY_DELAYS_SECONDS = (1, 3)
+# The app gives up on a preview after 60s, so never start a retry later than this.
+RETRY_BUDGET_SECONDS = 25
 
 
 class UnsupportedUrlError(ValueError):
@@ -34,12 +51,78 @@ def validate_reel_url(url: str) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise UnsupportedUrlError("Please provide a valid HTTP/HTTPS Reel URL.")
 
-    host = parsed.hostname.lower() if parsed.hostname else ""
-    if not any(host == d or host.endswith(f".{d}") for d in ALLOWED_DOMAINS):
+    if not _host_matches(parsed.hostname, ALLOWED_DOMAINS):
         raise UnsupportedUrlError(
             "Only Facebook Reels and Instagram Reels/Stories links are supported."
         )
     return cleaned
+
+
+def _host_matches(host: str | None, domains: tuple[str, ...]) -> bool:
+    host = (host or "").lower()
+    return any(host == d or host.endswith(f".{d}") for d in domains)
+
+
+def _canonical_instagram_url(url: str) -> str | None:
+    """Return a plain instagram.com post URL, or None if the URL is not a post."""
+    match = INSTAGRAM_MEDIA_PATH.search(urlparse(url).path)
+    if not match:
+        return None
+    kind, shortcode = match.groups()
+    kind = "reel" if kind == "reels" else kind
+    return f"https://www.instagram.com/{kind}/{shortcode}/"
+
+
+def normalize_reel_url(url: str) -> str:
+    """Validate a link and turn Instagram's many link styles into one yt-dlp supports."""
+    validated = validate_reel_url(url)
+    parsed = urlparse(validated)
+    if not _host_matches(parsed.hostname, INSTAGRAM_DOMAINS):
+        return validated
+
+    # /share/ links hold a share token rather than a post ID, so they must be resolved.
+    if parsed.path.startswith("/share/"):
+        return _run_with_retries(lambda: _resolve_instagram_share(validated))
+    return _canonical_instagram_url(validated) or validated
+
+
+def _resolve_instagram_share(url: str) -> str:
+    with yt_dlp.YoutubeDL(_base_ydl_opts(None)) as ydl:
+        extensions = {}
+        if _can_impersonate(ydl):
+            extensions["impersonate"] = ImpersonateTarget()
+        response = ydl.urlopen(Request(url, extensions=extensions))
+        try:
+            final_url = response.url
+        finally:
+            response.close()
+
+    parsed = urlparse(final_url)
+    if parsed.path.startswith("/accounts/login"):
+        # The login page keeps the post it was guarding in ?next=
+        final_url = urljoin(final_url, parse_qs(parsed.query).get("next", [""])[0])
+
+    resolved = None
+    parsed = urlparse(final_url)
+    is_share_link = parsed.path.startswith("/share/")
+    if _host_matches(parsed.hostname, INSTAGRAM_DOMAINS) and not is_share_link:
+        resolved = _canonical_instagram_url(final_url)
+    if not resolved:
+        raise ExtractionError(
+            "Could not open this Instagram share link. In Instagram, use "
+            "Share > Copy link on the Reel itself and try again."
+        )
+    return resolved
+
+
+def _can_impersonate(ydl: yt_dlp.YoutubeDL) -> bool:
+    return ydl._impersonate_target_available(ImpersonateTarget())
+
+
+def is_impersonation_available() -> bool:
+    """Whether yt-dlp can look like a real browser (needs a supported curl_cffi)."""
+    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        return _can_impersonate(ydl)
 
 
 def is_ffmpeg_available() -> bool:
@@ -77,37 +160,57 @@ def _maybe_write_cookies_file(work_dir: pathlib.Path) -> str | None:
 
 
 def _base_ydl_opts(cookie_file: str | None) -> dict:
+    # Do not set a User-Agent here: it would override the one that browser
+    # impersonation picks to match its TLS fingerprint.
     opts: dict = {
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
         "noplaylist": True,
         "geo_bypass": True,
-        "http_headers": {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/125.0.0.0 Safari/537.36"
-            ),
-            "Accept-Language": "en-US,en;q=0.9",
-        },
+        "socket_timeout": SOCKET_TIMEOUT_SECONDS,
     }
     if cookie_file:
         opts["cookiefile"] = cookie_file
     return opts
 
 
+def _run_with_retries(action: Callable[[], T]) -> T:
+    """Run action, retrying only failures that are likely to be temporary."""
+    started = time.monotonic()
+    for delay in (*RETRY_DELAYS_SECONDS, None):
+        try:
+            return action()
+        except ExtractionError:
+            raise
+        except Exception as exc:
+            raw = str(exc)
+            elapsed = time.monotonic() - started
+            can_retry = delay is not None and elapsed + delay <= RETRY_BUDGET_SECONDS
+            if not (can_retry and _is_transient_error(raw)):
+                logger.warning("Reel request failed: %s", raw)
+                raise ExtractionError(_friendly_error(raw)) from exc
+            time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def _short_side(width: int, height: int) -> int:
+    """The "1080p" in a label is the shorter side: a Full HD vertical Reel is 1080x1920."""
+    return min(width, height) if width and height else height
+
+
 def extract_reel_metadata(url: str) -> dict:
-    validated = validate_reel_url(url)
+    source_url = normalize_reel_url(url)
     with tempfile.TemporaryDirectory(prefix="reelvault_meta_") as tmp:
         cookie_file = _maybe_write_cookies_file(pathlib.Path(tmp))
         opts = _base_ydl_opts(cookie_file)
         opts["skip_download"] = True
 
-        try:
+        def fetch_info() -> dict | None:
             with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(validated, download=False)
-        except Exception as exc:
-            raise ExtractionError(_friendly_error(str(exc))) from exc
+                return ydl.extract_info(source_url, download=False)
+
+        info = _run_with_retries(fetch_info)
 
         if not info:
             raise ExtractionError("Could not read metadata for this Reel.")
@@ -115,20 +218,15 @@ def extract_reel_metadata(url: str) -> dict:
         best_height = int(info.get("height") or 0)
         best_width = int(info.get("width") or 0)
 
-        formats = info.get("formats") or []
-        max_under_1080 = 0
-        matching_width = 0
-        for fmt in formats:
+        best_quality = 0
+        for fmt in info.get("formats") or []:
             if (fmt.get("vcodec") or "none") == "none":
                 continue
-            h = int(fmt.get("height") or 0)
             w = int(fmt.get("width") or 0)
-            if 0 < h <= 1080 and h > max_under_1080:
-                max_under_1080 = h
-                matching_width = w
-        if max_under_1080 > 0:
-            best_height = max_under_1080
-            best_width = matching_width
+            h = int(fmt.get("height") or 0)
+            quality = _short_side(w, h)
+            if best_quality < quality <= 1080:
+                best_quality, best_width, best_height = quality, w, h
 
         title = (info.get("title") or info.get("description") or "Untitled Reel").strip()
         if len(title) > 95:
@@ -136,7 +234,7 @@ def extract_reel_metadata(url: str) -> dict:
         uploader = (
             info.get("uploader") or info.get("channel") or "Unknown Creator"
         ).strip()
-        platform = str(info.get("extractor_key") or validated)
+        platform = str(info.get("extractor_key") or source_url)
 
         return {
             "id": str(info.get("id") or "reel"),
@@ -147,8 +245,10 @@ def extract_reel_metadata(url: str) -> dict:
             "thumbnailUrl": info.get("thumbnail") or "",
             "width": best_width,
             "height": best_height,
-            "qualityLabel": format_quality_label(best_height),
-            "sourceUrl": validated,
+            "qualityLabel": format_quality_label(
+                _short_side(best_width, best_height)
+            ),
+            "sourceUrl": source_url,
         }
 
 
@@ -162,7 +262,7 @@ def download_reel_media(
 
     Returns (temp_dir_path, file_path, media_type). Caller must clean up temp_dir_path.
     """
-    validated = validate_reel_url(url)
+    source_url = normalize_reel_url(url)
     work_dir = pathlib.Path(tempfile.mkdtemp(prefix="reelvault_dl_"))
     cookie_file = _maybe_write_cookies_file(work_dir)
     opts = _base_ydl_opts(cookie_file)
@@ -179,21 +279,21 @@ def download_reel_media(
         ]
         media_type = "audio/mpeg"
     else:
-        opts["format"] = (
-            f"bv*[height<={max_height}][ext=mp4]+ba[ext=m4a]/"
-            f"b[height<={max_height}][ext=mp4]/"
-            f"bv*[height<={max_height}]+ba/"
-            f"b[height<={max_height}]/best"
-        )
+        opts["format"] = "bv*+ba/b/bv*"
+        # "res" compares the shorter side, so vertical Reels keep their full quality.
+        opts["format_sort"] = [f"res:{max_height}", "vcodec:h264", "ext:mp4:m4a"]
         opts["merge_output_format"] = "mp4"
         media_type = "video/mp4"
 
-    try:
+    def fetch_media() -> None:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([validated])
-    except Exception as exc:
+            ydl.download([source_url])
+
+    try:
+        _run_with_retries(fetch_media)
+    except ExtractionError:
         shutil.rmtree(work_dir, ignore_errors=True)
-        raise ExtractionError(_friendly_error(str(exc))) from exc
+        raise
 
     files = [
         p
@@ -207,14 +307,71 @@ def download_reel_media(
     return work_dir, files[0], media_type
 
 
+def _is_transient_error(raw: str) -> bool:
+    """Network drops and server hiccups. Rate limits are excluded: retrying prolongs them."""
+    lower = raw.lower()
+    return any(
+        marker in lower
+        for marker in (
+            "timed out",
+            "timeout",
+            "failed to connect",
+            "could not connect",
+            "connection reset",
+            "connection refused",
+            "connection aborted",
+            "remote end closed",
+            "temporary failure in name resolution",
+            "http error 500",
+            "http error 502",
+            "http error 503",
+            "http error 504",
+        )
+    )
+
+
+# Checked in order: yt-dlp's rate-limit text also mentions the login page.
+_ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("rate-limit", "rate limit", "http error 429", "too many requests"),
+        "Instagram or Facebook is temporarily blocking the server. "
+        "Wait a few minutes and try again.",
+    ),
+    (
+        ("empty media response",),
+        "Instagram did not share this Reel with the server. It may need a login, "
+        "be deleted, or be blocked for now. If it opens in a private browser tab, "
+        "try again later.",
+    ),
+    (
+        ("http error 404", "http error 410", "not available", "been removed"),
+        "This Reel is unavailable. It may have been deleted or the link is wrong.",
+    ),
+    (
+        ("registered users", "log in", "login", "private", "restricted video"),
+        "This Reel needs a login (private, followers-only or age-restricted), "
+        "so it cannot be downloaded.",
+    ),
+    (
+        ("unsupported url",),
+        "Unsupported link. Please paste a Facebook or Instagram Reel/Story URL.",
+    ),
+    (
+        ("no video in this post", "no video formats"),
+        "There is no video in this post.",
+    ),
+    (
+        ("unable to obtain file audio codec",),
+        "This Reel has no audio track to save.",
+    ),
+)
+
+
 def _friendly_error(raw: str) -> str:
     lower = raw.lower()
-    if "rate-limit" in lower or "login required" in lower or "private" in lower:
-        return (
-            "Platform restricted access for this Reel (private or temporary rate limit). "
-            "Make sure the Reel is public."
-        )
-    if "unsupported url" in lower:
-        return "Unsupported link. Please paste a Facebook or Instagram Reel/Story URL."
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
-    return lines[-1] if lines else "Failed to process Reel."
+    for markers, message in _ERROR_MESSAGES:
+        if any(marker in lower for marker in markers):
+            return message
+    if _is_transient_error(raw):
+        return "The server could not reach the platform. Please try again."
+    return "Could not process this Reel. Please try again later."

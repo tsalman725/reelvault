@@ -17,6 +17,7 @@ from app.extractor import (
     extract_reel_metadata,
     get_ytdlp_version,
     is_ffmpeg_available,
+    is_impersonation_available,
 )
 
 app = FastAPI(title="ReelVault API", version="1.0.0")
@@ -45,6 +46,7 @@ def health() -> dict:
         "status": "ok",
         "yt_dlp_version": get_ytdlp_version(),
         "ffmpeg_available": is_ffmpeg_available(),
+        "impersonation_available": is_impersonation_available(),
     }
 
 
