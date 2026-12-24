@@ -25,6 +25,16 @@ void main() {
       );
     });
 
+    test('extracts YouTube Shorts and short links', () {
+      for (final url in [
+        'https://youtube.com/shorts/aqz-KE-bpKQ?feature=share',
+        'https://youtu.be/aqz-KE-bpKQ?si=abc',
+      ]) {
+        expect(ReelMetadata.extractSupportedUrl('Watch $url'), url);
+        expect(ReelPlatform.fromString(url), ReelPlatform.youtube);
+      }
+    });
+
     test('returns null for unsupported domains or non-URLs', () {
       expect(
         ReelMetadata.extractSupportedUrl('https://example.com/video/123'),

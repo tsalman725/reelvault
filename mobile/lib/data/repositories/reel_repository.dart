@@ -2,13 +2,13 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/models/download_history_item.dart';
+import '../../domain/models/download_job.dart';
 import '../../domain/models/reel_metadata.dart';
 import '../services/download_history_service.dart';
 import '../services/reel_extractor_service.dart';
 import '../services/settings_service.dart';
 
 abstract class ReelRepository {
-  Stream<DownloadProgressEvent> get progressStream;
   Future<String> getServerUrl();
   Future<void> saveServerUrl(String url);
   Future<ServerHealth> testServerConnection(String baseUrl);
@@ -16,6 +16,9 @@ abstract class ReelRepository {
   Future<DownloadHistoryItem> downloadMedia({
     required ReelMetadata metadata,
     required DownloadOption option,
+    required DownloadCancelToken cancelToken,
+    required void Function(DownloadProgressEvent event) onProgress,
+    required void Function() onSaving,
   });
   Future<List<DownloadHistoryItem>> loadHistory();
   Future<void> saveHistory(List<DownloadHistoryItem> items);
@@ -36,10 +39,6 @@ class DefaultReelRepository implements ReelRepository {
   final ReelExtractorService _extractorService;
   final SettingsService _settingsService;
   final DownloadHistoryService _historyService;
-
-  @override
-  Stream<DownloadProgressEvent> get progressStream =>
-      _extractorService.progressStream;
 
   @override
   Future<String> getServerUrl() => _settingsService.loadServerUrl();
@@ -63,6 +62,9 @@ class DefaultReelRepository implements ReelRepository {
   Future<DownloadHistoryItem> downloadMedia({
     required ReelMetadata metadata,
     required DownloadOption option,
+    required DownloadCancelToken cancelToken,
+    required void Function(DownloadProgressEvent event) onProgress,
+    required void Function() onSaving,
   }) async {
     final baseUrl = await _settingsService.loadServerUrl();
     final workDir = await _prepareWorkDir();
@@ -72,7 +74,10 @@ class DefaultReelRepository implements ReelRepository {
       outputDir: workDir.path,
       maxHeight: option.isAudio ? 1080 : option.maxHeight,
       audioOnly: option.isAudio,
+      cancelToken: cancelToken,
+      onProgress: onProgress,
     );
+    onSaving();
 
     final mediaUri = await _extractorService.saveMediaToDevice(
       tempFilePath: tempPath,

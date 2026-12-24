@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reelvault/data/repositories/reel_repository.dart';
 import 'package:reelvault/data/services/reel_extractor_service.dart';
 import 'package:reelvault/domain/models/download_history_item.dart';
+import 'package:reelvault/domain/models/download_job.dart';
 import 'package:reelvault/domain/models/reel_metadata.dart';
 import 'package:reelvault/ui/features/home/view_models/home_view_model.dart';
 
@@ -10,22 +11,22 @@ class FakeReelRepository implements ReelRepository {
   FakeReelRepository({
     this.shouldFailFetch = false,
     this.shouldFailDownload = false,
+    this.holdDownloads = false,
   });
 
   final bool shouldFailFetch;
-  final bool shouldFailDownload;
-  final StreamController<DownloadProgressEvent> progressController =
-      StreamController<DownloadProgressEvent>.broadcast();
+  bool shouldFailDownload;
+
+  /// Keeps each download running until the test completes [heldDownloads].
+  final bool holdDownloads;
+  final List<Completer<void>> heldDownloads = [];
+  final List<String> startedUrls = [];
 
   String storedServerUrl = 'https://reelvault-api.hf.space';
   String? lastFetchedUrl;
   DownloadOption? lastDownloadedOption;
   List<DownloadHistoryItem> storedHistory = [];
   int deletedCount = 0;
-
-  @override
-  Stream<DownloadProgressEvent> get progressStream =>
-      progressController.stream;
 
   @override
   Future<String> getServerUrl() async => storedServerUrl;
@@ -68,8 +69,21 @@ class FakeReelRepository implements ReelRepository {
   Future<DownloadHistoryItem> downloadMedia({
     required ReelMetadata metadata,
     required DownloadOption option,
+    required DownloadCancelToken cancelToken,
+    required void Function(DownloadProgressEvent event) onProgress,
+    required void Function() onSaving,
   }) async {
     lastDownloadedOption = option;
+    startedUrls.add(metadata.sourceUrl);
+    onProgress(
+      const DownloadProgressEvent(progress: 0.5, statusText: 'Downloading 50%'),
+    );
+    if (holdDownloads) {
+      final held = Completer<void>();
+      heldDownloads.add(held);
+      await Future.any([held.future, cancelToken.whenCancelled]);
+      cancelToken.throwIfCancelled();
+    }
     if (shouldFailDownload) {
       throw Exception('Download failed.');
     }
@@ -104,11 +118,17 @@ class FakeReelRepository implements ReelRepository {
   Future<void> deleteMedia(DownloadHistoryItem item) async {
     deletedCount++;
   }
-
-  void dispose() {
-    progressController.close();
-  }
 }
+
+Future<void> queueLink(HomeViewModel vm, String url) async {
+  vm.updateInputUrl(url);
+  await vm.fetchPreview();
+  vm.downloadSelected();
+  await pumpEventQueue();
+}
+
+const reelA = 'https://www.instagram.com/reel/AAA/';
+const reelB = 'https://youtu.be/aqz-KE-bpKQ';
 
 void main() {
   test('fetches Facebook Reel, downloads 720p, and adds to history', () async {
@@ -122,9 +142,12 @@ void main() {
     expect(vm.preview?.platform, ReelPlatform.facebook);
 
     vm.selectDownloadOption(DownloadOption.p720);
-    await vm.downloadSelected();
+    vm.downloadSelected();
+    await pumpEventQueue();
 
-    expect(vm.status, HomeStatus.saved);
+    expect(vm.status, HomeStatus.idle);
+    expect(vm.jobs, isEmpty);
+    expect(vm.successMessage, contains('720p HD'));
     expect(repo.lastDownloadedOption, DownloadOption.p720);
     expect(vm.history.length, 1);
 
@@ -133,7 +156,6 @@ void main() {
     expect(repo.deletedCount, 1);
 
     vm.dispose();
-    repo.dispose();
   });
 
   test('auto-detects copied Instagram Story URL from clipboard', () async {
@@ -153,6 +175,104 @@ void main() {
     expect(vm.detectedClipboardUrl, isNull);
 
     vm.dispose();
-    repo.dispose();
+  });
+
+  test('downloads queued links one at a time', () async {
+    final repo = FakeReelRepository(holdDownloads: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    await queueLink(vm, reelB);
+
+    expect(repo.startedUrls, [reelA]);
+    expect(vm.jobs.map((job) => job.status), [
+      DownloadJobStatus.downloading,
+      DownloadJobStatus.queued,
+    ]);
+    expect(vm.jobs.first.progress, 0.5);
+
+    repo.heldDownloads.first.complete();
+    await pumpEventQueue();
+    expect(repo.startedUrls, [reelA, reelB]);
+
+    repo.heldDownloads.last.complete();
+    await pumpEventQueue();
+    expect(vm.jobs, isEmpty);
+    expect(vm.hasPendingDownloads, isFalse);
+    expect(vm.history.length, 2);
+    vm.dispose();
+  });
+
+  test('sharing a link does not disturb a running download', () async {
+    final repo = FakeReelRepository(holdDownloads: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    await vm.handleIncomingSharedText('Look: $reelB');
+
+    expect(vm.status, HomeStatus.previewReady);
+    expect(vm.preview?.platform, ReelPlatform.youtube);
+    expect(vm.jobs.single.status, DownloadJobStatus.downloading);
+    vm.dispose();
+  });
+
+  test('cancelling a download starts the next one', () async {
+    final repo = FakeReelRepository(holdDownloads: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    await queueLink(vm, reelB);
+    vm.cancelJob(vm.jobs.first);
+    await pumpEventQueue();
+
+    expect(repo.startedUrls, [reelA, reelB]);
+    expect(vm.jobs.single.metadata.sourceUrl, reelB);
+    expect(vm.history, isEmpty);
+    expect(vm.errorMessage, isNull);
+    vm.dispose();
+  });
+
+  test('cancelling a waiting download removes it', () async {
+    final repo = FakeReelRepository(holdDownloads: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    await queueLink(vm, reelB);
+    vm.cancelJob(vm.jobs.last);
+    repo.heldDownloads.first.complete();
+    await pumpEventQueue();
+
+    expect(repo.startedUrls, [reelA]);
+    expect(vm.jobs, isEmpty);
+    vm.dispose();
+  });
+
+  test('ignores a link that is already in the queue', () async {
+    final repo = FakeReelRepository(holdDownloads: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    await queueLink(vm, reelA);
+
+    expect(vm.jobs.length, 1);
+    expect(vm.successMessage, contains('already in the queue'));
+    vm.dispose();
+  });
+
+  test('a failed download can be retried', () async {
+    final repo = FakeReelRepository(shouldFailDownload: true);
+    final vm = HomeViewModel(repository: repo);
+
+    await queueLink(vm, reelA);
+    expect(vm.jobs.single.status, DownloadJobStatus.failed);
+    expect(vm.jobs.single.statusText, 'Download failed.');
+    expect(vm.hasPendingDownloads, isFalse);
+
+    repo.shouldFailDownload = false;
+    vm.retryJob(vm.jobs.single);
+    await pumpEventQueue();
+    expect(vm.jobs, isEmpty);
+    expect(vm.history.length, 1);
+    vm.dispose();
   });
 }

@@ -18,3 +18,8 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Signing keys
+*.p12
+*.jks
+*.keystore

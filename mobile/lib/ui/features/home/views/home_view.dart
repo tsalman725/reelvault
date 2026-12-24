@@ -7,6 +7,7 @@ import '../../../../domain/models/download_history_item.dart';
 import '../../../../domain/models/reel_metadata.dart';
 import '../../settings/views/settings_sheet.dart';
 import '../view_models/home_view_model.dart';
+import 'download_queue_card.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({
@@ -117,7 +118,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
@@ -191,6 +192,19 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
         },
       ),
     );
+
+    // Back would close the app and end its downloads, so hide the app instead.
+    return ListenableBuilder(
+      listenable: widget.viewModel,
+      builder: (context, child) => PopScope(
+        canPop: !widget.viewModel.hasPendingDownloads,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) widget.viewModel.moveAppToBackground();
+        },
+        child: child!,
+      ),
+      child: scaffold,
+    );
   }
 
   Widget _buildDownloadTab(
@@ -208,6 +222,10 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
               _buildClipboardBanner(theme, colorScheme, vm),
             _buildLinkInputCard(theme, colorScheme, vm),
             const SizedBox(height: 16),
+            if (vm.jobs.isNotEmpty) ...[
+              DownloadQueueCard(viewModel: vm),
+              const SizedBox(height: 16),
+            ],
             if (vm.status == HomeStatus.fetchingPreview)
               _buildLoadingCard(theme),
             if (vm.errorMessage != null)
@@ -227,7 +245,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             if (vm.preview != null) ...[
               const SizedBox(height: 4),
               _buildPreviewCard(theme, colorScheme, vm, vm.preview!),
-            ] else if (vm.status == HomeStatus.idle) ...[
+            ] else if (vm.status == HomeStatus.idle && vm.jobs.isEmpty) ...[
               const SizedBox(height: 12),
               _buildTipsCard(theme, colorScheme),
             ],
@@ -307,14 +325,14 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Download Reels & Stories',
+              'Download Reels, Stories & Shorts',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              'Supports Facebook Reels and Instagram Reels & Stories in HD or MP3.',
+              'Supports Facebook, Instagram, and YouTube videos up to 10 minutes, in HD or MP3.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -328,7 +346,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
               onChanged: vm.updateInputUrl,
               onSubmitted: (_) => vm.fetchPreview(),
               decoration: InputDecoration(
-                hintText: 'Paste Facebook or Instagram Reel/Story link',
+                hintText: 'Paste Facebook, Instagram, or YouTube link',
                 prefixIcon: const Icon(Icons.link_rounded),
                 suffixIcon: _urlController.text.isNotEmpty
                     ? IconButton(
@@ -437,7 +455,6 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
     HomeViewModel vm,
     ReelMetadata preview,
   ) {
-    final isDownloading = vm.status == HomeStatus.downloading;
     final selected = vm.selectedOption;
 
     return Card(
@@ -544,52 +561,25 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
                             : Icons.hd_outlined,
                         size: 16,
                       ),
-                      onSelected: isDownloading
-                          ? null
-                          : (_) => vm.selectDownloadOption(option),
+                      onSelected: (_) => vm.selectDownloadOption(option),
                     );
                   }).toList(),
                 ),
                 const SizedBox(height: 16),
-                if (isDownloading) ...[
-                  LinearProgressIndicator(
-                    value: vm.downloadProgress,
-                    minHeight: 8,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    vm.progressLabel.isNotEmpty
-                        ? vm.progressLabel
-                        : 'Downloading...',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
                 FilledButton.icon(
-                  onPressed: isDownloading ? null : vm.downloadSelected,
-                  icon: isDownloading
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Icon(
-                          selected.isAudio
-                              ? Icons.music_note_rounded
-                              : Icons.download_rounded,
-                        ),
+                  onPressed: () {
+                    _urlController.clear();
+                    vm.downloadSelected();
+                  },
+                  icon: Icon(
+                    selected.isAudio
+                        ? Icons.music_note_rounded
+                        : Icons.download_rounded,
+                  ),
                   label: Text(
-                    isDownloading
-                        ? 'Downloading...'
-                        : selected.isAudio
-                            ? 'Save Audio Only (MP3)'
-                            : 'Save Video (${selected.label})',
+                    selected.isAudio
+                        ? 'Save Audio Only (MP3)'
+                        : 'Save Video (${selected.label})',
                   ),
                 ),
               ],
@@ -818,9 +808,9 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
             Text(
-              '1. Copy any Facebook Reel or Instagram Reel/Story link (or tap Share -> ReelVault).\n'
+              '1. Copy a Facebook, Instagram, or YouTube link (or tap Share -> ReelVault).\n'
               '2. Pick 1080p, 720p, 480p MP4, or MP3 Audio.\n'
-              '3. Play, share, or manage saved clips anytime from the History tab.',
+              '3. Add more links while others download, then find them in the History tab.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
                 height: 1.5,

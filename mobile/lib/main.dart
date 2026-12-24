@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'data/repositories/reel_repository.dart';
+import 'data/services/background_download_service.dart';
 import 'data/services/download_history_service.dart';
 import 'data/services/reel_extractor_service.dart';
 import 'data/services/settings_service.dart';
@@ -51,7 +52,10 @@ class _ReelVaultAppState extends State<ReelVaultApp> {
       settingsService: widget.settingsService,
       historyService: DownloadHistoryService(),
     );
-    _homeViewModel = HomeViewModel(repository: repository);
+    _homeViewModel = HomeViewModel(
+      repository: repository,
+      backgroundService: BackgroundDownloadService(),
+    );
     _shareIntentService = ShareIntentService();
   }
 

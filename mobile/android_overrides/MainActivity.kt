@@ -1,7 +1,9 @@
 package com.reelvault.reelvault
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,12 +21,14 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val shareChannelName = "com.reelvault/share"
     private val mediaChannelName = "com.reelvault/media"
+    private val backgroundChannelName = "com.reelvault/background"
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var shareChannel: MethodChannel? = null
     private var pendingSharedText: String? = null
+    private var askedForNotifications = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +54,39 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        val backgroundChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backgroundChannelName)
+        backgroundChannel.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "show" -> {
+                        requestNotificationPermission()
+                        DownloadService.show(
+                            applicationContext,
+                            title = call.argument<String>("title") ?: "ReelVault",
+                            text = call.argument<String>("text") ?: "",
+                            progress = call.argument<Int>("progress") ?: -1
+                        )
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        DownloadService.stop(applicationContext)
+                        result.success(null)
+                    }
+                    "moveToBack" -> {
+                        moveTaskToBack(true)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: RuntimeException) {
+                result.error("BACKGROUND_FAILED", e.message, null)
+            }
+        }
+        DownloadService.onCancelRequested = {
+            backgroundChannel.invokeMethod("onCancelRequested", null)
         }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannelName)
@@ -141,6 +178,16 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    /** The progress notification needs permission on Android 13+. Downloads work without it. */
+    private fun requestNotificationPermission() {
+        if (askedForNotifications || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        askedForNotifications = true
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(permission), NOTIFICATION_PERMISSION_REQUEST)
+        }
+    }
+
     private fun handleShareIntent(intent: Intent?, notifyFlutter: Boolean) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -206,7 +253,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        // Downloads run in this activity's Flutter engine, so they end with it.
+        DownloadService.onCancelRequested = null
+        DownloadService.stop(applicationContext)
         executor.shutdown()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val NOTIFICATION_PERMISSION_REQUEST = 1
     }
 }

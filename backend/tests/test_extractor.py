@@ -28,6 +28,9 @@ def no_sleep():
         ("https://www.instagram.com/stories/user/123/", "https://www.instagram.com/stories/user/123/"),
         ("https://www.instagram.com/reels/audio/123/", "https://www.instagram.com/reels/audio/123/"),
         ("https://www.facebook.com/reel/123?x=1", "https://www.facebook.com/reel/123?x=1"),
+        ("https://youtube.com/shorts/aqz-KE-bpKQ?feature=share", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
+        ("https://youtu.be/aqz-KE-bpKQ?si=abc", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
+        ("https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
     ],
 )
 def test_normalize_reel_url(raw: str, expected: str) -> None:
@@ -37,6 +40,44 @@ def test_normalize_reel_url(raw: str, expected: str) -> None:
 def test_normalize_rejects_lookalike_host() -> None:
     with pytest.raises(UnsupportedUrlError):
         extractor.normalize_reel_url("https://notinstagram.com/reel/AbC/")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/@channel",
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com/watch",
+        "https://youtu.be/",
+    ],
+)
+def test_youtube_channels_and_playlists_are_refused(url: str) -> None:
+    with pytest.raises(UnsupportedUrlError, match="one YouTube video"):
+        extractor.normalize_reel_url(url)
+
+
+def _youtube_preview(**fields) -> dict:
+    info = {**_info((1920, 1080)), "extractor": "youtube", "extractor_key": "Youtube", **fields}
+
+    def fake_extract(ydl, url, download):
+        return ydl.process_ie_result(info, download=download)
+
+    with patch.object(yt_dlp.YoutubeDL, "extract_info", fake_extract):
+        return extractor.extract_reel_metadata("https://youtu.be/aqz-KE-bpKQ")
+
+
+def test_youtube_video_within_limit_is_accepted() -> None:
+    meta = _youtube_preview(duration=600)
+    assert (meta["platform"], meta["qualityLabel"]) == ("Youtube", "1080p Full HD")
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [({"duration": 601}, "too long"), ({"live_status": "is_live"}, "Live")],
+)
+def test_long_and_live_youtube_videos_are_refused(fields: dict, expected: str) -> None:
+    with pytest.raises(ExtractionError, match=expected):
+        _youtube_preview(**fields)
 
 
 def _resolve_share(final_url: str) -> str:
@@ -95,6 +136,9 @@ def test_no_retry_once_the_time_budget_is_spent() -> None:
     ("raw", "expected"),
     [
         ("redirected to the login page. You have exceeded the rate-limit", "temporarily blocking"),
+        ("Sign in to confirm you\u2019re not a bot. Use --cookies", "looks automated"),
+        ("Sign in to confirm your age", "age-restricted"),
+        ("[youtube] abc: Video unavailable", "unavailable"),
         ("HTTP Error 429: Too Many Requests", "temporarily blocking"),
         ("Instagram sent an empty media response. accessible without being logged-in", "did not share"),
         ("only available for registered users who follow this account", "needs a login"),

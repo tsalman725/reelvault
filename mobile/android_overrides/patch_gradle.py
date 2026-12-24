@@ -2,9 +2,31 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import sys
+
+
+DEBUG_SIGNING = 'signingConfig = signingConfigs.getByName("debug")'
+RELEASE_SIGNING = (
+    'signingConfig = signingConfigs.findByName("reelvault") '
+    '?: signingConfigs.getByName("debug")'
+)
+# Values come from the environment so that no secret is written to a file.
+SIGNING_CONFIGS = """    signingConfigs {
+        System.getenv("REELVAULT_KEYSTORE_PATH")?.let { keystorePath ->
+            create("reelvault") {
+                storeFile = file(keystorePath)
+                storeType = "pkcs12"
+                storePassword = System.getenv("REELVAULT_KEYSTORE_PASSWORD")
+                keyAlias = "reelvault"
+                keyPassword = System.getenv("REELVAULT_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {"""
 
 
 def patch_kts(content: str) -> str:
@@ -13,7 +35,12 @@ def patch_kts(content: str) -> str:
         "minSdk = 24",
         content,
     )
-    return content
+    if content.count(DEBUG_SIGNING) != 1 or content.count("    buildTypes {") != 1:
+        raise ValueError(
+            "Flutter's build.gradle.kts template changed; update the signing patch."
+        )
+    content = content.replace("    buildTypes {", SIGNING_CONFIGS)
+    return content.replace(DEBUG_SIGNING, RELEASE_SIGNING)
 
 
 def patch_groovy(content: str) -> str:
@@ -35,6 +62,8 @@ def patch_android_app_gradle(app_dir: pathlib.Path) -> pathlib.Path:
         return kts_path
 
     if groovy_path.exists():
+        if os.environ.get("REELVAULT_KEYSTORE_PATH"):
+            raise ValueError("Permanent signing needs Flutter's build.gradle.kts template.")
         updated = patch_groovy(groovy_path.read_text(encoding="utf-8"))
         groovy_path.write_text(updated, encoding="utf-8")
         return groovy_path

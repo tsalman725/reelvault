@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../../domain/models/download_job.dart';
 import '../../domain/models/reel_metadata.dart';
 
 class DownloadProgressEvent {
@@ -32,18 +33,16 @@ class ServerHealth {
 class ReelExtractorService {
   ReelExtractorService({
     http.Client? httpClient,
+    http.Client Function()? downloadClientFactory,
     MethodChannel? mediaChannel,
   })  : _httpClient = httpClient ?? http.Client(),
+        _downloadClientFactory = downloadClientFactory ?? http.Client.new,
         _mediaChannel =
             mediaChannel ?? const MethodChannel('com.reelvault/media');
 
   final http.Client _httpClient;
+  final http.Client Function() _downloadClientFactory;
   final MethodChannel _mediaChannel;
-  final StreamController<DownloadProgressEvent> _progressController =
-      StreamController<DownloadProgressEvent>.broadcast();
-
-  Stream<DownloadProgressEvent> get progressStream =>
-      _progressController.stream;
 
   Future<ServerHealth> checkHealth(String baseUrl) async {
     final uri = _buildUri(baseUrl, '/health');
@@ -86,20 +85,24 @@ class ReelExtractorService {
     return ReelMetadata.fromJson(json);
   }
 
+  /// Downloads to a temporary file and returns its path.
+  ///
+  /// Throws [DownloadCancelledException] if [cancelToken] is cancelled.
   Future<String> downloadReel({
     required String baseUrl,
     required String url,
     required String outputDir,
+    required DownloadCancelToken cancelToken,
+    required void Function(DownloadProgressEvent event) onProgress,
     int maxHeight = 1080,
     bool audioOnly = false,
   }) async {
     final uri = _buildUri(baseUrl, '/api/v1/download');
-    _progressController.add(
-      DownloadProgressEvent(
+    cancelToken.throwIfCancelled();
+    onProgress(
+      const DownloadProgressEvent(
         progress: null,
-        statusText: audioOnly
-            ? 'Preparing MP3 audio on server...'
-            : 'Preparing ${maxHeight}p video on server...',
+        statusText: 'Preparing on server...',
       ),
     );
 
@@ -111,58 +114,81 @@ class ReelExtractorService {
         'audio_only': audioOnly,
       });
 
-    final streamedResponse = await _httpClient
-        .send(request)
-        .timeout(const Duration(minutes: 3));
-
-    if (streamedResponse.statusCode != 200) {
-      final errorBody = await streamedResponse.stream.bytesToString();
-      throw Exception(
-        _extractErrorDetail(errorBody, streamedResponse.statusCode),
-      );
-    }
-
     final ext = audioOnly ? 'mp3' : 'mp4';
-    final filePath =
-        '$outputDir/reelvault_${DateTime.now().millisecondsSinceEpoch}.$ext';
-    final file = File(filePath);
+    final file = File(
+      '$outputDir/reelvault_${DateTime.now().millisecondsSinceEpoch}.$ext',
+    );
+    // Each download has its own client, because closing it aborts the transfer.
+    final client = _downloadClientFactory();
+    unawaited(cancelToken.whenCancelled.then((_) => client.close()));
+
+    var completed = false;
+    try {
+      final response = await Future.any([
+        client.send(request).timeout(const Duration(minutes: 5)),
+        cancelToken.whenCancelled.then<http.StreamedResponse>(
+          (_) => throw const DownloadCancelledException(),
+        ),
+      ]);
+      if (response.statusCode != 200) {
+        final errorBody = await response.stream.bytesToString();
+        throw Exception(_extractErrorDetail(errorBody, response.statusCode));
+      }
+      await _writeToFile(response, file, cancelToken, onProgress);
+      cancelToken.throwIfCancelled();
+      completed = true;
+      return file.path;
+    } catch (_) {
+      // Closing the client surfaces as a network error, so report the real cause.
+      cancelToken.throwIfCancelled();
+      rethrow;
+    } finally {
+      client.close();
+      if (!completed && await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
+
+  Future<void> _writeToFile(
+    http.StreamedResponse response,
+    File file,
+    DownloadCancelToken cancelToken,
+    void Function(DownloadProgressEvent event) onProgress,
+  ) async {
+    final totalBytes = response.contentLength ?? 0;
+    var receivedBytes = 0;
+    var lastPercent = -1;
     final sink = file.openWrite();
 
-    final totalBytes = streamedResponse.contentLength ?? 0;
-    var receivedBytes = 0;
-
     try {
-      await for (final chunk in streamedResponse.stream) {
+      final chunks = response.stream.timeout(const Duration(seconds: 60));
+      await for (final chunk in chunks) {
+        cancelToken.throwIfCancelled();
         sink.add(chunk);
         receivedBytes += chunk.length;
-        if (totalBytes > 0) {
-          final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
-          _progressController.add(
-            DownloadProgressEvent(
-              progress: ratio,
-              statusText: 'Downloading ${(ratio * 100).round()}%',
-            ),
-          );
-        }
+        if (totalBytes <= 0) continue;
+        final ratio = (receivedBytes / totalBytes).clamp(0.0, 1.0);
+        final percent = (ratio * 100).floor();
+        // Report whole percentages only, so the UI is not redrawn per chunk.
+        if (percent == lastPercent) continue;
+        lastPercent = percent;
+        onProgress(
+          DownloadProgressEvent(
+            progress: ratio,
+            statusText: 'Downloading $percent%',
+          ),
+        );
       }
       await sink.flush();
     } finally {
       await sink.close();
     }
 
-    if (!await file.exists() || await file.length() < 1024) {
+    if (receivedBytes < 1024 ||
+        (totalBytes > 0 && receivedBytes < totalBytes)) {
       throw Exception('Downloaded file was empty or incomplete.');
     }
-
-    _progressController.add(
-      DownloadProgressEvent(
-        progress: 1.0,
-        statusText: audioOnly
-            ? 'Saving to Music/ReelVault...'
-            : 'Saving to Gallery (Movies/ReelVault)...',
-      ),
-    );
-    return filePath;
   }
 
   Future<String> saveMediaToDevice({
@@ -242,7 +268,6 @@ class ReelExtractorService {
   }
 
   void dispose() {
-    _progressController.close();
     _httpClient.close();
   }
 }

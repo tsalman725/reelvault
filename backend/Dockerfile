@@ -17,4 +17,4 @@ EXPOSE 8000
 
 # Instagram changes often, so pick up the newest yt-dlp on every start.
 # If PyPI is unreachable, start with the version baked into the image.
-CMD ["sh", "-c", "pip install --no-cache-dir --quiet --disable-pip-version-check --root-user-action=ignore --timeout 5 --retries 1 -U 'yt-dlp[default,curl-cffi]' || echo 'yt-dlp update skipped'; exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "pip install --no-cache-dir --quiet --disable-pip-version-check --root-user-action=ignore --timeout 5 --retries 1 -U 'yt-dlp[default,curl-cffi,deno]' || echo 'yt-dlp update skipped'; exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

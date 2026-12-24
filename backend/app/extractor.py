@@ -27,9 +27,17 @@ ALLOWED_DOMAINS = (
     "fb.com",
     "instagram.com",
     "instagr.am",
+    "youtube.com",
+    "youtu.be",
 )
 INSTAGRAM_DOMAINS = ("instagram.com", "instagr.am")
 INSTAGRAM_MEDIA_PATH = re.compile(r"/(p|tv|reels?)/(?!audio(?:/|$))([A-Za-z0-9_-]+)")
+
+YOUTUBE_DOMAINS = ("youtube.com", "youtu.be")
+YOUTUBE_VIDEO_PATH = re.compile(r"^/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})(?:/|$)")
+YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# Longer videos would outlast the app's wait and strain a free server.
+MAX_YOUTUBE_MINUTES = int(os.environ.get("MAX_YOUTUBE_MINUTES", "10"))
 
 SOCKET_TIMEOUT_SECONDS = 15
 RETRY_DELAYS_SECONDS = (1, 3)
@@ -38,7 +46,7 @@ RETRY_BUDGET_SECONDS = 25
 
 
 class UnsupportedUrlError(ValueError):
-    """Raised when the provided URL is not a supported Facebook/Instagram link."""
+    """Raised when the provided URL is not a supported link."""
 
 
 class ExtractionError(RuntimeError):
@@ -53,7 +61,7 @@ def validate_reel_url(url: str) -> str:
 
     if not _host_matches(parsed.hostname, ALLOWED_DOMAINS):
         raise UnsupportedUrlError(
-            "Only Facebook Reels and Instagram Reels/Stories links are supported."
+            "Only Facebook Reels, Instagram Reels/Stories, and YouTube links are supported."
         )
     return cleaned
 
@@ -73,10 +81,30 @@ def _canonical_instagram_url(url: str) -> str | None:
     return f"https://www.instagram.com/{kind}/{shortcode}/"
 
 
+def _canonical_youtube_url(url: str) -> str:
+    """Return a single-video URL. Playlists and channels are refused."""
+    parsed = urlparse(url)
+    video_id = ""
+    if _host_matches(parsed.hostname, ("youtu.be",)):
+        video_id = parsed.path.strip("/")
+    elif parsed.path.rstrip("/") == "/watch":
+        video_id = parse_qs(parsed.query).get("v", [""])[0]
+    elif match := YOUTUBE_VIDEO_PATH.match(parsed.path):
+        video_id = match.group(1)
+    if not YOUTUBE_VIDEO_ID.match(video_id):
+        raise UnsupportedUrlError(
+            "Please paste a link to one YouTube video or Short, "
+            "not a channel or playlist."
+        )
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
 def normalize_reel_url(url: str) -> str:
-    """Validate a link and turn Instagram's many link styles into one yt-dlp supports."""
+    """Validate a link and turn each site's many link styles into one yt-dlp supports."""
     validated = validate_reel_url(url)
     parsed = urlparse(validated)
+    if _host_matches(parsed.hostname, YOUTUBE_DOMAINS):
+        return _canonical_youtube_url(validated)
     if not _host_matches(parsed.hostname, INSTAGRAM_DOMAINS):
         return validated
 
@@ -125,6 +153,11 @@ def is_impersonation_available() -> bool:
         return _can_impersonate(ydl)
 
 
+def is_js_runtime_available() -> bool:
+    """Whether yt-dlp has the JavaScript runtime it needs for full YouTube support."""
+    return shutil.which("deno") is not None
+
+
 def is_ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
@@ -169,10 +202,24 @@ def _base_ydl_opts(cookie_file: str | None) -> dict:
         "noplaylist": True,
         "geo_bypass": True,
         "socket_timeout": SOCKET_TIMEOUT_SECONDS,
+        "match_filter": _reject_unsuitable_youtube_video,
     }
     if cookie_file:
         opts["cookiefile"] = cookie_file
     return opts
+
+
+def _reject_unsuitable_youtube_video(info: dict, *, incomplete: bool = False) -> None:
+    """yt-dlp calls this before downloading, so oversized videos cost nothing."""
+    if not str(info.get("extractor_key") or "").lower().startswith("youtube"):
+        return
+    if info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
+        raise ExtractionError("Live and upcoming YouTube streams cannot be downloaded.")
+    if (info.get("duration") or 0) > MAX_YOUTUBE_MINUTES * 60:
+        raise ExtractionError(
+            f"This video is too long. YouTube videos can be up to "
+            f"{MAX_YOUTUBE_MINUTES} minutes."
+        )
 
 
 def _run_with_retries(action: Callable[[], T]) -> T:
@@ -334,8 +381,17 @@ def _is_transient_error(raw: str) -> bool:
 _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
     (
         ("rate-limit", "rate limit", "http error 429", "too many requests"),
-        "Instagram or Facebook is temporarily blocking the server. "
+        "The platform is temporarily blocking the server. "
         "Wait a few minutes and try again.",
+    ),
+    (
+        ("not a bot",),
+        "YouTube is blocking the server because it looks automated. "
+        "This is common on cloud servers. Please try again later.",
+    ),
+    (
+        ("confirm your age",),
+        "This video is age-restricted and needs a login, so it cannot be downloaded.",
     ),
     (
         ("empty media response",),
@@ -344,17 +400,24 @@ _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
         "try again later.",
     ),
     (
-        ("http error 404", "http error 410", "not available", "been removed"),
-        "This Reel is unavailable. It may have been deleted or the link is wrong.",
+        (
+            "http error 404",
+            "http error 410",
+            "not available",
+            "been removed",
+            "video unavailable",
+            "video is unavailable",
+        ),
+        "This video is unavailable. It may have been deleted or the link is wrong.",
     ),
     (
         ("registered users", "log in", "login", "private", "restricted video"),
-        "This Reel needs a login (private, followers-only or age-restricted), "
+        "This video needs a login (private, followers-only or age-restricted), "
         "so it cannot be downloaded.",
     ),
     (
         ("unsupported url",),
-        "Unsupported link. Please paste a Facebook or Instagram Reel/Story URL.",
+        "Unsupported link. Please paste a Facebook, Instagram, or YouTube video link.",
     ),
     (
         ("no video in this post", "no video formats"),
@@ -362,7 +425,7 @@ _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
     (
         ("unable to obtain file audio codec",),
-        "This Reel has no audio track to save.",
+        "This video has no audio track to save.",
     ),
 )
 
@@ -374,4 +437,4 @@ def _friendly_error(raw: str) -> str:
             return message
     if _is_transient_error(raw):
         return "The server could not reach the platform. Please try again."
-    return "Could not process this Reel. Please try again later."
+    return "Could not process this video. Please try again later."

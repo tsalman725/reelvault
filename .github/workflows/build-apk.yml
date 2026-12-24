@@ -2,10 +2,36 @@ name: Build ReelVault Android APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build server image
+        run: docker build -t reelvault-api .
+
+      - name: Run server tests
+        run: docker run --rm -v "$PWD/tests:/app/tests:ro" reelvault-api python -m pytest -q -p no:cacheprovider tests
+
+      - name: Start server and check health
+        run: |
+          docker run -d --name api -p 8000:8000 reelvault-api
+          for _ in $(seq 60); do
+            if curl -sf http://localhost:8000/health -o health.json; then break; fi
+            sleep 1
+          done
+          docker logs api
+          cat health.json
+          jq -e '.status == "ok" and .ffmpeg_available and .impersonation_available and .js_runtime_available' health.json
+
   build-apk:
     runs-on: ubuntu-latest
 
@@ -38,6 +64,7 @@ jobs:
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/reelvault/reelvault
           cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/reelvault/reelvault/MainActivity.kt
+          cp android_overrides/DownloadService.kt android/app/src/main/kotlin/com/reelvault/reelvault/DownloadService.kt
           cp -r android_overrides/res/* android/app/src/main/res/
           python3 android_overrides/patch_gradle.py android/app
 
@@ -53,11 +80,32 @@ jobs:
         working-directory: mobile
         run: flutter test
 
+      - name: Load permanent signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set. This APK uses a temporary key and will not install over other builds."
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/reelvault.p12"
+          echo "REELVAULT_KEYSTORE_PATH=$RUNNER_TEMP/reelvault.p12" >> "$GITHUB_ENV"
+
       - name: Build release APK (arm64-v8a)
         working-directory: mobile
         env:
           DEFAULT_SERVER_URL: ${{ secrets.REELVAULT_SERVER_URL }}
+          REELVAULT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release --target-platform android-arm64 --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL"
+
+      - name: Report APK size and signing key
+        working-directory: mobile/build/app/outputs/flutter-apk
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          {
+            echo "APK size: $(stat -c %s app-release.apk) bytes"
+            "$apksigner" verify --print-certs app-release.apk | grep -E "certificate (DN|SHA-256)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
