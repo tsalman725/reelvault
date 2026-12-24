@@ -21,7 +21,12 @@
 
 ## 4. YouTube
 - Works with single videos and Shorts up to 10 minutes. To change the limit, set the `MAX_YOUTUBE_MINUTES` environment variable on the server.
-- YouTube often blocks cloud servers with a "not a bot" check, so some downloads may fail even when the server is healthy.
+- YouTube usually blocks cloud servers such as Render, so run the YouTube server on a Windows PC at home:
+  1. Install Python 3.12 and FFmpeg (`winget install Gyan.FFmpeg`).
+  2. Double-click `pc-server/start-youtube-server.cmd`. If Windows Firewall asks, allow access.
+  3. Connect your phone to the same Wi-Fi and use a YouTube link. ReelVault finds the PC by itself. If your router blocks this, enter the address shown in the window under **Settings → YouTube**.
+- Keep that window open while downloading. Facebook and Instagram still use the cloud server, so they work when the PC is off.
+- The PC server has no password, so only run it on a network you trust.
 - YouTube's terms do not allow downloads without permission. Use it for your own videos, or ones you have permission to save.
 
 ## 5. Permanent APK Signing (one-time setup)

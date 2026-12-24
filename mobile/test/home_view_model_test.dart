@@ -36,6 +36,24 @@ class FakeReelRepository implements ReelRepository {
     storedServerUrl = url;
   }
 
+  String storedYoutubeServerUrl = '';
+
+  @override
+  Future<String> getYoutubeServerUrl() async => storedYoutubeServerUrl;
+
+  @override
+  Future<void> saveYoutubeServerUrl(String url) async {
+    storedYoutubeServerUrl = url;
+  }
+
+  String? pcOnWifi;
+
+  @override
+  Future<String?> findYoutubeServer() async {
+    if (pcOnWifi != null) storedYoutubeServerUrl = pcOnWifi!;
+    return pcOnWifi;
+  }
+
   @override
   Future<ServerHealth> testServerConnection(String baseUrl) async {
     return const ServerHealth(
@@ -273,6 +291,39 @@ void main() {
     await pumpEventQueue();
     expect(vm.jobs, isEmpty);
     expect(vm.history.length, 1);
+    vm.dispose();
+  });
+
+  test('the YouTube server is saved separately and can be cleared',
+      () async {
+    final repo = FakeReelRepository();
+    final vm = HomeViewModel(repository: repo);
+    final mainUrl = repo.storedServerUrl;
+
+    await vm.saveAndTestYoutubeServer('http://192.168.0.10:8000');
+    expect(vm.youtubeServer.connected, isTrue);
+    expect(vm.mainServer.url, mainUrl);
+
+    await vm.saveAndTestYoutubeServer('');
+    expect(vm.youtubeServer.connected, isFalse);
+    expect(vm.youtubeServer.message, contains('look for your PC'));
+    expect(repo.storedServerUrl, mainUrl);
+    vm.dispose();
+  });
+
+  test('finding the PC fills in its address', () async {
+    final repo = FakeReelRepository();
+    final vm = HomeViewModel(repository: repo);
+
+    expect(await vm.findYoutubeServer(), isNull);
+    expect(vm.youtubeServer.connected, isFalse);
+    expect(vm.youtubeServer.message, contains('No PC found'));
+
+    repo.pcOnWifi = 'http://192.168.0.10:18765';
+    await vm.findYoutubeServer();
+    expect(vm.youtubeServer.connected, isTrue);
+    expect(vm.youtubeServer.url, 'http://192.168.0.10:18765');
+    expect(vm.youtubeServer.isTesting, isFalse);
     vm.dispose();
   });
 }

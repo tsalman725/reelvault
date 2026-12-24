@@ -148,6 +148,13 @@ class ReelMetadata {
     return null;
   }
 
+  static bool isYoutubeUrl(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host == 'youtu.be' ||
+        host == 'youtube.com' ||
+        host.endsWith('.youtube.com');
+  }
+
   static bool isSupportedHost(String host) {
     final normalized = host.toLowerCase();
     const allowedDomains = [

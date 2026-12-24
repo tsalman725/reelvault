@@ -44,11 +44,14 @@ class ReelExtractorService {
   final http.Client Function() _downloadClientFactory;
   final MethodChannel _mediaChannel;
 
-  Future<ServerHealth> checkHealth(String baseUrl) async {
+  Future<ServerHealth> checkHealth(
+    String baseUrl, {
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
     final uri = _buildUri(baseUrl, '/health');
     final response = await _httpClient
         .get(uri, headers: {'Accept': 'application/json'})
-        .timeout(const Duration(seconds: 45));
+        .timeout(timeout);
 
     if (response.statusCode != 200) {
       throw Exception('Server returned HTTP ${response.statusCode}.');

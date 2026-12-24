@@ -14,6 +14,14 @@ enum HomeStatus {
   error,
 }
 
+/// A server address and the result of its last connection test.
+class ServerSettings {
+  String url = '';
+  bool isTesting = false;
+  bool connected = false;
+  String? message;
+}
+
 class HomeViewModel extends ChangeNotifier {
   HomeViewModel({
     required ReelRepository repository,
@@ -53,17 +61,10 @@ class HomeViewModel extends ChangeNotifier {
   String? _successMessage;
   String? get successMessage => _successMessage;
 
-  String _serverUrl = '';
-  String get serverUrl => _serverUrl;
+  final ServerSettings mainServer = ServerSettings();
 
-  bool _isTestingServer = false;
-  bool get isTestingServer => _isTestingServer;
-
-  bool _serverConnected = false;
-  bool get serverConnected => _serverConnected;
-
-  String? _serverStatusMessage;
-  String? get serverStatusMessage => _serverStatusMessage;
+  /// Optional server on the user's PC, used only for YouTube links.
+  final ServerSettings youtubeServer = ServerSettings();
 
   List<DownloadHistoryItem> _history = const [];
   List<DownloadHistoryItem> get history => _history;
@@ -77,7 +78,8 @@ class HomeViewModel extends ChangeNotifier {
   bool get isBusy => _status == HomeStatus.fetchingPreview;
 
   Future<void> _initialize() async {
-    _serverUrl = await _repository.getServerUrl();
+    mainServer.url = await _repository.getServerUrl();
+    youtubeServer.url = await _repository.getYoutubeServerUrl();
     if (_disposed) return;
     _history = await _repository.loadHistory();
     if (_disposed) return;
@@ -114,28 +116,72 @@ class HomeViewModel extends ChangeNotifier {
     await fetchPreview();
   }
 
-  Future<bool> saveAndTestServerUrl(String url) async {
-    _isTestingServer = true;
-    _serverStatusMessage = 'Connecting to server...';
-    _serverConnected = false;
+  Future<void> saveAndTestMainServer(String url) async {
+    await _repository.saveServerUrl(url);
+    mainServer.url = await _repository.getServerUrl();
+    await _testServer(mainServer);
+  }
+
+  Future<void> saveAndTestYoutubeServer(String url) async {
+    await _repository.saveYoutubeServerUrl(url);
+    youtubeServer.url = await _repository.getYoutubeServerUrl();
+    if (youtubeServer.url.isEmpty) {
+      youtubeServer
+        ..connected = false
+        ..message = 'ReelVault will look for your PC when you use a YouTube link.';
+      notifyListeners();
+      return;
+    }
+    await _testServer(
+      youtubeServer,
+      failureMessage: 'Could not reach your PC. Check that the YouTube server '
+          'is running and your phone is on the same Wi-Fi.',
+    );
+  }
+
+  /// Returns the address found, so that the settings form can show it.
+  Future<String?> findYoutubeServer() async {
+    youtubeServer
+      ..isTesting = true
+      ..connected = false
+      ..message = 'Looking for your PC...';
+    notifyListeners();
+
+    final found = await _repository.findYoutubeServer();
+    youtubeServer
+      ..isTesting = false
+      ..connected = found != null
+      ..message = found != null
+          ? 'Found your PC at $found'
+          : 'No PC found. Check that the YouTube server is running and your '
+              'phone is on the same Wi-Fi, or enter the address it shows.';
+    if (found != null) youtubeServer.url = found;
+    if (!_disposed) notifyListeners();
+    return found;
+  }
+
+  Future<void> _testServer(
+    ServerSettings server, {
+    String? failureMessage,
+  }) async {
+    server
+      ..isTesting = true
+      ..connected = false
+      ..message = 'Connecting to server...';
     notifyListeners();
 
     try {
-      await _repository.saveServerUrl(url);
-      _serverUrl = await _repository.getServerUrl();
-      final health = await _repository.testServerConnection(_serverUrl);
-      _serverConnected = health.ok;
-      _serverStatusMessage = health.ok
-          ? 'Connected • yt-dlp ${health.ytDlpVersion}${health.ffmpegAvailable ? ' • FFmpeg ready' : ''}'
-          : 'Server responded, but health check failed.';
-      return health.ok;
+      final health = await _repository.testServerConnection(server.url);
+      server
+        ..connected = health.ok
+        ..message = health.ok
+            ? 'Connected • yt-dlp ${health.ytDlpVersion}${health.ffmpegAvailable ? ' • FFmpeg ready' : ''}'
+            : 'Server responded, but health check failed.';
     } catch (e) {
-      _serverConnected = false;
-      _serverStatusMessage = _cleanError(e);
-      return false;
+      server.message = failureMessage ?? _cleanError(e);
     } finally {
-      _isTestingServer = false;
-      notifyListeners();
+      server.isTesting = false;
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -197,10 +243,11 @@ class HomeViewModel extends ChangeNotifier {
 
     try {
       final metadata = await _repository.fetchReelPreview(extractedUrl);
+      // Fetching a YouTube link may have found the PC at a new address.
+      youtubeServer.url = await _repository.getYoutubeServerUrl();
       if (requestId != _previewRequestId) return;
       _errorMessage = null;
       _preview = metadata;
-      _serverConnected = true;
       _status = HomeStatus.previewReady;
     } catch (e) {
       if (requestId != _previewRequestId) return;

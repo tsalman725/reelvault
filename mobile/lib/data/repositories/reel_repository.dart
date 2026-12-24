@@ -5,12 +5,18 @@ import '../../domain/models/download_history_item.dart';
 import '../../domain/models/download_job.dart';
 import '../../domain/models/reel_metadata.dart';
 import '../services/download_history_service.dart';
+import '../services/pc_server_finder.dart';
 import '../services/reel_extractor_service.dart';
 import '../services/settings_service.dart';
 
 abstract class ReelRepository {
   Future<String> getServerUrl();
   Future<void> saveServerUrl(String url);
+  Future<String> getYoutubeServerUrl();
+  Future<void> saveYoutubeServerUrl(String url);
+
+  /// Looks for the PC on the Wi-Fi and saves its address. Null if not found.
+  Future<String?> findYoutubeServer();
   Future<ServerHealth> testServerConnection(String baseUrl);
   Future<ReelMetadata> fetchReelPreview(String url);
   Future<DownloadHistoryItem> downloadMedia({
@@ -32,19 +38,38 @@ class DefaultReelRepository implements ReelRepository {
     required ReelExtractorService extractorService,
     required SettingsService settingsService,
     required DownloadHistoryService historyService,
+    PcServerFinder? pcServerFinder,
   })  : _extractorService = extractorService,
         _settingsService = settingsService,
-        _historyService = historyService;
+        _historyService = historyService,
+        _pcServerFinder = pcServerFinder ?? PcServerFinder();
 
   final ReelExtractorService _extractorService;
   final SettingsService _settingsService;
   final DownloadHistoryService _historyService;
+  final PcServerFinder _pcServerFinder;
 
   @override
   Future<String> getServerUrl() => _settingsService.loadServerUrl();
 
   @override
   Future<void> saveServerUrl(String url) => _settingsService.saveServerUrl(url);
+
+  @override
+  Future<String> getYoutubeServerUrl() =>
+      _settingsService.loadYoutubeServerUrl();
+
+  @override
+  Future<void> saveYoutubeServerUrl(String url) =>
+      _settingsService.saveYoutubeServerUrl(url);
+
+  @override
+  Future<String?> findYoutubeServer() async {
+    final found = await _pcServerFinder.find();
+    if (found == null || !await _isReachable(found)) return null;
+    await _settingsService.saveYoutubeServerUrl(found);
+    return found;
+  }
 
   @override
   Future<ServerHealth> testServerConnection(String baseUrl) {
@@ -54,7 +79,7 @@ class DefaultReelRepository implements ReelRepository {
 
   @override
   Future<ReelMetadata> fetchReelPreview(String url) async {
-    final baseUrl = await _settingsService.loadServerUrl();
+    final baseUrl = await _serverFor(url);
     return _extractorService.extractInfo(baseUrl: baseUrl, url: url);
   }
 
@@ -66,7 +91,7 @@ class DefaultReelRepository implements ReelRepository {
     required void Function(DownloadProgressEvent event) onProgress,
     required void Function() onSaving,
   }) async {
-    final baseUrl = await _settingsService.loadServerUrl();
+    final baseUrl = await _serverFor(metadata.sourceUrl);
     final workDir = await _prepareWorkDir();
     final tempPath = await _extractorService.downloadReel(
       baseUrl: baseUrl,
@@ -116,6 +141,37 @@ class DefaultReelRepository implements ReelRepository {
   @override
   Future<void> deleteMedia(DownloadHistoryItem item) =>
       _extractorService.deleteMedia(item.mediaUri);
+
+  /// YouTube blocks most cloud servers, so its links go to the user's PC.
+  Future<String> _serverFor(String url) async {
+    final mainServer = await _settingsService.loadServerUrl();
+    if (!ReelMetadata.isYoutubeUrl(url)) return mainServer;
+
+    final savedPc = await _settingsService.loadYoutubeServerUrl();
+    if (savedPc.isNotEmpty && await _isReachable(savedPc)) return savedPc;
+
+    // The PC gets a new address when the Wi-Fi changes, so look for it again.
+    final foundPc = await findYoutubeServer();
+    if (foundPc != null) return foundPc;
+    if (savedPc.isEmpty) return mainServer;
+    throw Exception(
+      'Could not find your PC for YouTube. Check that the YouTube server '
+      'is running on it and your phone is on the same Wi-Fi.',
+    );
+  }
+
+  /// Uses a short timeout, because a PC that is off never answers.
+  Future<bool> _isReachable(String baseUrl) async {
+    try {
+      final health = await _extractorService.checkHealth(
+        baseUrl,
+        timeout: const Duration(seconds: 4),
+      );
+      return health.ok;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<Directory> _prepareWorkDir() async {
     final tempDir = await getTemporaryDirectory();

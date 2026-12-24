@@ -136,7 +136,8 @@ def test_no_retry_once_the_time_budget_is_spent() -> None:
     ("raw", "expected"),
     [
         ("redirected to the login page. You have exceeded the rate-limit", "temporarily blocking"),
-        ("Sign in to confirm you\u2019re not a bot. Use --cookies", "looks automated"),
+        ("Sign in to confirm you\u2019re not a bot. Use --cookies", "YouTube is blocking"),
+        ("[youtube] abc: Failed to extract any player response", "YouTube is blocking"),
         ("Sign in to confirm your age", "age-restricted"),
         ("[youtube] abc: Video unavailable", "unavailable"),
         ("HTTP Error 429: Too Many Requests", "temporarily blocking"),

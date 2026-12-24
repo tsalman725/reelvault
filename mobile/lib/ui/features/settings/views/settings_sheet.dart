@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../home/view_models/home_view_model.dart';
+import 'server_url_form.dart';
 
 class SettingsSheet extends StatefulWidget {
   const SettingsSheet({
@@ -20,20 +21,11 @@ class SettingsSheet extends StatefulWidget {
 
 class _SettingsSheetState extends State<SettingsSheet> {
   late ThemeMode _selectedMode;
-  late final TextEditingController _serverController;
 
   @override
   void initState() {
     super.initState();
     _selectedMode = widget.currentThemeMode;
-    _serverController =
-        TextEditingController(text: widget.viewModel.serverUrl);
-  }
-
-  @override
-  void dispose() {
-    _serverController.dispose();
-    super.dispose();
   }
 
   @override
@@ -110,14 +102,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   margin: EdgeInsets.zero,
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
-                    initiallyExpanded: widget.viewModel.serverUrl.isEmpty,
+                    initiallyExpanded: widget.viewModel.mainServer.url.isEmpty,
                     leading: const Icon(Icons.tune_rounded),
                     title: const Text(
                       'Advanced',
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
-                      widget.viewModel.serverUrl.isEmpty
+                      widget.viewModel.mainServer.url.isEmpty
                           ? 'Backend server not set'
                           : 'Custom backend server configuration',
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -127,52 +119,53 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     children: [
                       const SizedBox(height: 6),
-                      TextField(
-                        controller: _serverController,
-                        keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'Backend Server URL',
-                          hintText: 'https://your-space.hf.space',
-                          prefixIcon: Icon(Icons.cloud_outlined),
+                      ServerUrlForm(
+                        server: widget.viewModel.mainServer,
+                        label: 'Backend Server URL',
+                        hint: 'https://your-service.onrender.com',
+                        icon: Icons.cloud_outlined,
+                        onSave: widget.viewModel.saveAndTestMainServer,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: ExpansionTile(
+                    leading: const Icon(Icons.smart_display_outlined),
+                    title: const Text(
+                      'YouTube',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      widget.viewModel.youtubeServer.url.isEmpty
+                          ? 'Finds the YouTube server on your PC'
+                          : 'Using the server on your PC',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    children: [
+                      Text(
+                        'Start the YouTube server on your PC and connect your '
+                        'phone to the same Wi-Fi. ReelVault then finds your PC '
+                        'by itself, even if its address changes.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: widget.viewModel.isTestingServer
-                            ? null
-                            : () => widget.viewModel.saveAndTestServerUrl(
-                                  _serverController.text,
-                                ),
-                        icon: widget.viewModel.isTestingServer
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.check_circle_outline_rounded),
-                        label: Text(
-                          widget.viewModel.isTestingServer
-                              ? 'Connecting...'
-                              : 'Save & Test Connection',
-                        ),
+                      const SizedBox(height: 14),
+                      ServerUrlForm(
+                        server: widget.viewModel.youtubeServer,
+                        label: 'PC Server Address',
+                        hint: '192.168.0.10:18765',
+                        icon: Icons.computer_rounded,
+                        onSave: widget.viewModel.saveAndTestYoutubeServer,
+                        onFind: widget.viewModel.findYoutubeServer,
                       ),
-                      if (widget.viewModel.serverStatusMessage != null) ...[
-                        const SizedBox(height: 10),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            widget.viewModel.serverStatusMessage!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: widget.viewModel.serverConnected
-                                  ? const Color(0xFF34D399)
-                                  : colorScheme.error,
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),

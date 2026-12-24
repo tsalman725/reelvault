@@ -35,9 +35,16 @@ def patch_kts(content: str) -> str:
         "minSdk = 24",
         content,
     )
-    if content.count(DEBUG_SIGNING) != 1 or content.count("    buildTypes {") != 1:
+    # From target 37, Android blocks access to the PC server until the app asks for
+    # the ACCESS_LOCAL_NETWORK permission. Add that request before raising this.
+    content, target_count = re.subn(
+        r"targetSdk\s*=\s*flutter\.targetSdkVersion",
+        "targetSdk = 36",
+        content,
+    )
+    if target_count != 1 or content.count(DEBUG_SIGNING) != 1 or content.count("    buildTypes {") != 1:
         raise ValueError(
-            "Flutter's build.gradle.kts template changed; update the signing patch."
+            "Flutter's build.gradle.kts template changed; update this patch."
         )
     content = content.replace("    buildTypes {", SIGNING_CONFIGS)
     return content.replace(DEBUG_SIGNING, RELEASE_SIGNING)

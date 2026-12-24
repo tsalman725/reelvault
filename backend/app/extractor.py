@@ -385,9 +385,13 @@ _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
         "Wait a few minutes and try again.",
     ),
     (
-        ("not a bot",),
-        "YouTube is blocking the server because it looks automated. "
-        "This is common on cloud servers. Please try again later.",
+        (
+            "not a bot",
+            "failed to extract any player response",
+            "ip is likely being blocked",
+        ),
+        "YouTube is blocking this server, which is common for cloud servers. "
+        "Use the YouTube server on your PC instead (Settings > YouTube).",
     ),
     (
         ("confirm your age",),

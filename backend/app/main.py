@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException
@@ -10,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.discovery import DiscoveryResponder
 from app.extractor import (
     ExtractionError,
     UnsupportedUrlError,
@@ -21,7 +25,20 @@ from app.extractor import (
     is_js_runtime_available,
 )
 
-app = FastAPI(title="ReelVault API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # Set only by the PC server starter. A cloud server has no home network.
+    http_port = os.environ.get("REELVAULT_DISCOVERY_HTTP_PORT")
+    responder = DiscoveryResponder(int(http_port)) if http_port else None
+    if responder:
+        responder.start()
+    yield
+    if responder:
+        responder.stop()
+
+
+app = FastAPI(title="ReelVault API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

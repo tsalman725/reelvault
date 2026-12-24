@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SettingsService {
   static const String _themeModeKey = 'reelvault_theme_mode';
   static const String _serverUrlKey = 'reelvault_server_url';
+  static const String _youtubeServerUrlKey = 'reelvault_youtube_server_url';
   static const String defaultServerUrl = String.fromEnvironment(
     'DEFAULT_SERVER_URL',
     defaultValue: '',
@@ -41,6 +42,22 @@ class SettingsService {
     await prefs.setString(_serverUrlKey, normalizeBaseUrl(url));
   }
 
+  /// The optional PC server used for YouTube, or an empty string if not set.
+  Future<String> loadYoutubeServerUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_youtubeServerUrlKey) ?? '';
+  }
+
+  Future<void> saveYoutubeServerUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_youtubeServerUrlKey, normalizeBaseUrl(url));
+  }
+
+  /// Home network addresses, where servers have no HTTPS certificate.
+  static final RegExp _homeNetworkAddress = RegExp(
+    r'^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)',
+  );
+
   static String normalizeBaseUrl(String raw) {
     var trimmed = raw.trim();
     while (trimmed.endsWith('/')) {
@@ -49,7 +66,8 @@ class SettingsService {
     if (trimmed.isNotEmpty &&
         !trimmed.startsWith('http://') &&
         !trimmed.startsWith('https://')) {
-      trimmed = 'https://$trimmed';
+      final scheme = _homeNetworkAddress.hasMatch(trimmed) ? 'http' : 'https';
+      trimmed = '$scheme://$trimmed';
     }
     return trimmed;
   }
