@@ -35,6 +35,25 @@ void main() {
       }
     });
 
+    test('extracts X links from current and old addresses', () {
+      for (final url in [
+        'https://x.com/user/status/123?s=20',
+        'https://twitter.com/user/status/123',
+      ]) {
+        expect(ReelMetadata.extractSupportedUrl('Look $url'), url);
+        expect(ReelPlatform.fromString(url), ReelPlatform.x);
+      }
+      expect(
+        ReelMetadata.extractSupportedUrl('https://netflix.com/user/status/1'),
+        isNull,
+      );
+    });
+
+    test('recognises X from the server and from saved history', () {
+      expect(ReelPlatform.fromString('Twitter'), ReelPlatform.x);
+      expect(ReelPlatform.fromString(ReelPlatform.x.name), ReelPlatform.x);
+    });
+
     test('returns null for unsupported domains or non-URLs', () {
       expect(
         ReelMetadata.extractSupportedUrl('https://example.com/video/123'),

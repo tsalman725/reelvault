@@ -332,7 +332,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 4),
             Text(
-              'Supports Facebook, Instagram, and YouTube videos up to 10 minutes, in HD or MP3.',
+              'Supports Facebook, Instagram, X, and YouTube videos in HD or MP3.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -346,7 +346,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
               onChanged: vm.updateInputUrl,
               onSubmitted: (_) => vm.fetchPreview(),
               decoration: InputDecoration(
-                hintText: 'Paste Facebook, Instagram, or YouTube link',
+                hintText: 'Paste Facebook, Instagram, X, or YouTube link',
                 prefixIcon: const Icon(Icons.link_rounded),
                 suffixIcon: _urlController.text.isNotEmpty
                     ? IconButton(
@@ -808,7 +808,7 @@ class _HomeViewState extends State<HomeView> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
             Text(
-              '1. Copy a Facebook, Instagram, or YouTube link (or tap Share -> ReelVault).\n'
+              '1. Copy a Facebook, Instagram, X, or YouTube link (or tap Share -> ReelVault).\n'
               '2. Pick 1080p, 720p, 480p MP4, or MP3 Audio.\n'
               '3. Add more links while others download, then find them in the History tab.',
               style: theme.textTheme.bodySmall?.copyWith(

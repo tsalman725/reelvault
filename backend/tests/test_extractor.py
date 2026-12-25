@@ -30,6 +30,10 @@ def no_sleep():
         ("https://www.facebook.com/reel/123?x=1", "https://www.facebook.com/reel/123?x=1"),
         ("https://youtube.com/shorts/aqz-KE-bpKQ?feature=share", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
         ("https://youtu.be/aqz-KE-bpKQ?si=abc", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
+        ("https://x.com/user/status/123?s=20", "https://x.com/i/status/123"),
+        ("https://twitter.com/user/status/123/video/2", "https://x.com/i/status/123/video/2"),
+        ("https://mobile.twitter.com/user/status/123/photo/1", "https://x.com/i/status/123"),
+        ("https://twitter.com/i/web/status/123", "https://x.com/i/status/123"),
         ("https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=PL1", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
     ],
 )
@@ -37,9 +41,20 @@ def test_normalize_reel_url(raw: str, expected: str) -> None:
     assert extractor.normalize_reel_url(raw) == expected
 
 
-def test_normalize_rejects_lookalike_host() -> None:
+@pytest.mark.parametrize(
+    "url", ["https://notinstagram.com/reel/AbC/", "https://netflix.com/user/status/123"]
+)
+def test_normalize_rejects_lookalike_host(url: str) -> None:
     with pytest.raises(UnsupportedUrlError):
-        extractor.normalize_reel_url("https://notinstagram.com/reel/AbC/")
+        extractor.normalize_reel_url(url)
+
+
+@pytest.mark.parametrize(
+    "path", ["user", "i/broadcasts/1abc", "i/spaces/1abcdefghijkl", "user/status/abc"]
+)
+def test_x_links_that_are_not_posts_are_refused(path: str) -> None:
+    with pytest.raises(UnsupportedUrlError, match="one X post"):
+        extractor.normalize_reel_url(f"https://x.com/{path}")
 
 
 @pytest.mark.parametrize(
@@ -56,14 +71,21 @@ def test_youtube_channels_and_playlists_are_refused(url: str) -> None:
         extractor.normalize_reel_url(url)
 
 
-def _youtube_preview(**fields) -> dict:
-    info = {**_info((1920, 1080)), "extractor": "youtube", "extractor_key": "Youtube", **fields}
-
+def _preview(url: str, info: dict) -> dict:
     def fake_extract(ydl, url, download):
         return ydl.process_ie_result(info, download=download)
 
     with patch.object(yt_dlp.YoutubeDL, "extract_info", fake_extract):
-        return extractor.extract_reel_metadata("https://youtu.be/aqz-KE-bpKQ")
+        return extractor.extract_reel_metadata(url)
+
+
+def _youtube_preview(**fields) -> dict:
+    info = {**_info((1920, 1080)), "extractor": "youtube", "extractor_key": "Youtube", **fields}
+    return _preview("https://youtu.be/aqz-KE-bpKQ", info)
+
+
+def _x_video(**fields) -> dict:
+    return {**_info((720, 1280)), "extractor": "twitter", "extractor_key": "Twitter", **fields}
 
 
 def test_youtube_video_within_limit_is_accepted() -> None:
@@ -73,11 +95,35 @@ def test_youtube_video_within_limit_is_accepted() -> None:
 
 @pytest.mark.parametrize(
     ("fields", "expected"),
-    [({"duration": 601}, "too long"), ({"live_status": "is_live"}, "Live")],
+    [({"duration": 601}, "too long"), ({"live_status": "is_live"}, "live streams")],
 )
 def test_long_and_live_youtube_videos_are_refused(fields: dict, expected: str) -> None:
     with pytest.raises(ExtractionError, match=expected):
         _youtube_preview(**fields)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"duration": 1201}, "X videos can be up to 20 minutes"),
+        ({"extractor_key": "TwitterBroadcast"}, "broadcasts"),
+    ],
+)
+def test_long_x_videos_and_broadcasts_are_refused(fields: dict, expected: str) -> None:
+    with pytest.raises(ExtractionError, match=expected):
+        _preview("https://x.com/user/status/123", _x_video(**fields))
+
+
+def test_post_with_several_videos_uses_the_first() -> None:
+    post = {
+        "_type": "playlist",
+        "id": "123",
+        "extractor": "twitter",
+        "extractor_key": "Twitter",
+        "entries": [_x_video(id="first"), _x_video(id="second")],
+    }
+    meta = _preview("https://x.com/user/status/123", post)
+    assert (meta["id"], meta["qualityLabel"]) == ("first", "720p HD")
 
 
 def _resolve_share(final_url: str) -> str:
@@ -146,6 +192,10 @@ def test_no_retry_once_the_time_budget_is_spent() -> None:
         ("You need to log in to access this content", "needs a login"),
         ("HTTP Error 404: Not Found", "unavailable"),
         ("There is no video in this post", "no video"),
+        ("[twitter] 1: No video could be found in this tweet", "no video"),
+        ("[twitter] 1: NSFW tweet requires authentication", "needs a login"),
+        ("[twitter] 1: Requested tweet is unavailable", "unavailable"),
+        ("Could not retrieve guest token", "temporarily blocking"),
         ("some new yt-dlp failure", "Could not process"),
     ],
 )

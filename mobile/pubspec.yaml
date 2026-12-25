@@ -1,7 +1,7 @@
 name: reelvault
-description: Lightweight Facebook, Instagram & YouTube downloader (1080p MP4 & MP3 audio).
+description: Lightweight Facebook, Instagram, X & YouTube downloader (1080p MP4 & MP3 audio).
 publish_to: 'none'
-version: 2.2.0+4
+version: 2.3.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

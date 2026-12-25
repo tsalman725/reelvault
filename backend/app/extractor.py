@@ -29,6 +29,8 @@ ALLOWED_DOMAINS = (
     "instagr.am",
     "youtube.com",
     "youtu.be",
+    "x.com",
+    "twitter.com",
 )
 INSTAGRAM_DOMAINS = ("instagram.com", "instagr.am")
 INSTAGRAM_MEDIA_PATH = re.compile(r"/(p|tv|reels?)/(?!audio(?:/|$))([A-Za-z0-9_-]+)")
@@ -36,8 +38,13 @@ INSTAGRAM_MEDIA_PATH = re.compile(r"/(p|tv|reels?)/(?!audio(?:/|$))([A-Za-z0-9_-
 YOUTUBE_DOMAINS = ("youtube.com", "youtu.be")
 YOUTUBE_VIDEO_PATH = re.compile(r"^/(?:shorts|live|embed)/([A-Za-z0-9_-]{11})(?:/|$)")
 YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+X_DOMAINS = ("x.com", "twitter.com")
+X_POST_PATH = re.compile(
+    r"^/(?:i/web|[^/]+)/status(?:es)?/(\d+)(?:/video/(\d+))?(?:/|$)"
+)
 # Longer videos would outlast the app's wait and strain a free server.
 MAX_YOUTUBE_MINUTES = int(os.environ.get("MAX_YOUTUBE_MINUTES", "10"))
+MAX_X_MINUTES = int(os.environ.get("MAX_X_MINUTES", "20"))
 
 SOCKET_TIMEOUT_SECONDS = 15
 RETRY_DELAYS_SECONDS = (1, 3)
@@ -61,7 +68,7 @@ def validate_reel_url(url: str) -> str:
 
     if not _host_matches(parsed.hostname, ALLOWED_DOMAINS):
         raise UnsupportedUrlError(
-            "Only Facebook Reels, Instagram Reels/Stories, and YouTube links are supported."
+            "Only Facebook, Instagram, X, and YouTube links are supported."
         )
     return cleaned
 
@@ -99,12 +106,27 @@ def _canonical_youtube_url(url: str) -> str:
     return f"https://www.youtube.com/watch?v={video_id}"
 
 
+def _canonical_x_url(url: str) -> str:
+    """Return a single-post URL. Profiles, broadcasts and Spaces are refused."""
+    match = X_POST_PATH.match(urlparse(url).path)
+    if not match:
+        raise UnsupportedUrlError(
+            "Please paste a link to one X post with a video, "
+            "not a profile, broadcast or Space."
+        )
+    post_id, video_number = match.groups()
+    suffix = f"/video/{video_number}" if video_number else ""
+    return f"https://x.com/i/status/{post_id}{suffix}"
+
+
 def normalize_reel_url(url: str) -> str:
     """Validate a link and turn each site's many link styles into one yt-dlp supports."""
     validated = validate_reel_url(url)
     parsed = urlparse(validated)
     if _host_matches(parsed.hostname, YOUTUBE_DOMAINS):
         return _canonical_youtube_url(validated)
+    if _host_matches(parsed.hostname, X_DOMAINS):
+        return _canonical_x_url(validated)
     if not _host_matches(parsed.hostname, INSTAGRAM_DOMAINS):
         return validated
 
@@ -200,25 +222,34 @@ def _base_ydl_opts(cookie_file: str | None) -> dict:
         "no_warnings": True,
         "noprogress": True,
         "noplaylist": True,
+        # A post can hold several videos. The app saves one file, so use the first.
+        "playlist_items": "1",
         "geo_bypass": True,
         "socket_timeout": SOCKET_TIMEOUT_SECONDS,
-        "match_filter": _reject_unsuitable_youtube_video,
+        "match_filter": _reject_unsuitable_video,
     }
     if cookie_file:
         opts["cookiefile"] = cookie_file
     return opts
 
 
-def _reject_unsuitable_youtube_video(info: dict, *, incomplete: bool = False) -> None:
+def _reject_unsuitable_video(info: dict, *, incomplete: bool = False) -> None:
     """yt-dlp calls this before downloading, so oversized videos cost nothing."""
-    if not str(info.get("extractor_key") or "").lower().startswith("youtube"):
+    site = str(info.get("extractor_key") or "").lower()
+    if site.startswith("youtube"):
+        name, max_minutes = "YouTube", MAX_YOUTUBE_MINUTES
+    elif site.startswith("twitter"):
+        name, max_minutes = "X", MAX_X_MINUTES
+    else:
         return
-    if info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
-        raise ExtractionError("Live and upcoming YouTube streams cannot be downloaded.")
-    if (info.get("duration") or 0) > MAX_YOUTUBE_MINUTES * 60:
+
+    # Broadcasts and Spaces can last hours, and X does not report their length.
+    is_broadcast = site in ("twitterbroadcast", "twitterspaces")
+    if is_broadcast or info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
+        raise ExtractionError(f"{name} live streams and broadcasts cannot be downloaded.")
+    if (info.get("duration") or 0) > max_minutes * 60:
         raise ExtractionError(
-            f"This video is too long. YouTube videos can be up to "
-            f"{MAX_YOUTUBE_MINUTES} minutes."
+            f"This video is too long. {name} videos can be up to {max_minutes} minutes."
         )
 
 
@@ -258,6 +289,8 @@ def extract_reel_metadata(url: str) -> dict:
                 return ydl.extract_info(source_url, download=False)
 
         info = _run_with_retries(fetch_info)
+        if info and info.get("_type") == "playlist":
+            info = next(iter(info.get("entries") or []), None)
 
         if not info:
             raise ExtractionError("Could not read metadata for this Reel.")
@@ -380,7 +413,13 @@ def _is_transient_error(raw: str) -> bool:
 # Checked in order: yt-dlp's rate-limit text also mentions the login page.
 _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
     (
-        ("rate-limit", "rate limit", "http error 429", "too many requests"),
+        (
+            "rate-limit",
+            "rate limit",
+            "http error 429",
+            "too many requests",
+            "guest token",
+        ),
         "The platform is temporarily blocking the server. "
         "Wait a few minutes and try again.",
     ),
@@ -411,20 +450,29 @@ _ERROR_MESSAGES: tuple[tuple[tuple[str, ...], str], ...] = (
             "been removed",
             "video unavailable",
             "video is unavailable",
+            "tweet is unavailable",
         ),
         "This video is unavailable. It may have been deleted or the link is wrong.",
     ),
     (
-        ("registered users", "log in", "login", "private", "restricted video"),
+        (
+            "registered users",
+            "log in",
+            "login",
+            "private",
+            "restricted video",
+            "requires authentication",
+            "not authorized to view",
+        ),
         "This video needs a login (private, followers-only or age-restricted), "
         "so it cannot be downloaded.",
     ),
     (
         ("unsupported url",),
-        "Unsupported link. Please paste a Facebook, Instagram, or YouTube video link.",
+        "Unsupported link. Please paste a Facebook, Instagram, X, or YouTube link.",
     ),
     (
-        ("no video in this post", "no video formats"),
+        ("no video in this post", "no video could be found", "no video formats"),
         "There is no video in this post.",
     ),
     (

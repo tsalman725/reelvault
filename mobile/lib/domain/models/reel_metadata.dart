@@ -2,12 +2,14 @@ enum ReelPlatform {
   facebook,
   instagram,
   youtube,
+  x,
   unknown;
 
   String get displayName => switch (this) {
         ReelPlatform.facebook => 'Facebook',
         ReelPlatform.instagram => 'Instagram',
         ReelPlatform.youtube => 'YouTube',
+        ReelPlatform.x => 'X',
         ReelPlatform.unknown => 'Reel',
       };
 
@@ -21,6 +23,12 @@ enum ReelPlatform {
     }
     if (normalized.contains('youtu')) {
       return ReelPlatform.youtube;
+    }
+    // The server still calls it Twitter. History entries store the enum name.
+    if (normalized.contains('twitter') ||
+        normalized.contains('//x.com') ||
+        normalized == 'x') {
+      return ReelPlatform.x;
     }
     return ReelPlatform.unknown;
   }
@@ -165,6 +173,8 @@ class ReelMetadata {
       'instagr.am',
       'youtube.com',
       'youtu.be',
+      'x.com',
+      'twitter.com',
     ];
     for (final domain in allowedDomains) {
       if (normalized == domain || normalized.endsWith('.$domain')) {

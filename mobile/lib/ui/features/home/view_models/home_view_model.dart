@@ -208,7 +208,7 @@ class HomeViewModel extends ChangeNotifier {
     final extracted = ReelMetadata.extractSupportedUrl(sharedText);
     if (extracted == null) {
       _errorMessage =
-          'No supported Facebook, Instagram, or YouTube link found.';
+          'No supported Facebook, Instagram, X, or YouTube link found.';
       _status = HomeStatus.error;
       notifyListeners();
       return;
@@ -224,7 +224,7 @@ class HomeViewModel extends ChangeNotifier {
     final extractedUrl = ReelMetadata.extractSupportedUrl(_inputUrl);
     if (extractedUrl == null) {
       _errorMessage =
-          'Please paste a valid Facebook, Instagram, or YouTube link.';
+          'Please paste a valid Facebook, Instagram, X, or YouTube link.';
       _status = HomeStatus.error;
       notifyListeners();
       return;

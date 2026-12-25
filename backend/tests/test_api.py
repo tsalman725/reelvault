@@ -23,7 +23,7 @@ def test_health_endpoint() -> None:
 def test_extract_rejects_unsupported_host() -> None:
     resp = client.post("/api/v1/extract", json={"url": "https://example.com/video/123"})
     assert resp.status_code == 400
-    assert "Facebook Reels" in resp.json()["detail"]
+    assert "links are supported" in resp.json()["detail"]
 
 
 def test_extract_accepts_facebook_and_instagram_stories() -> None:
