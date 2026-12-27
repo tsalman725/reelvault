@@ -87,7 +87,8 @@ class ServerDot extends StatelessWidget {
     if (server.isTesting && !server.connected) {
       return SizedBox.square(
         dimension: size,
-        child: CircularProgressIndicator(strokeWidth: 2, color: colors.mutedInk),
+        child:
+            CircularProgressIndicator(strokeWidth: 2, color: colors.mutedInk),
       );
     }
     return Container(
@@ -135,7 +136,7 @@ class ServerStatusSheet extends StatelessWidget {
                   server: cloud,
                   title: 'Cloud',
                   text: cloud.connected
-                      ? 'Ready to save from Instagram, Facebook and X.'
+                      ? 'Ready for Instagram, Facebook and X.'
                       : cloud.isTesting
                           ? 'Waking up. This can take a minute.'
                           : cloud.url.isEmpty
@@ -148,7 +149,7 @@ class ServerStatusSheet extends StatelessWidget {
                   server: pc,
                   title: 'PC',
                   text: pc.connected
-                      ? 'Ready to save from YouTube.'
+                      ? 'Ready for YouTube.'
                       : pc.isTesting
                           ? 'Looking for your PC...'
                           : 'Off. To save from YouTube, start the YouTube '

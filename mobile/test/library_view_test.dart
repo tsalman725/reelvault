@@ -25,7 +25,6 @@ void main() {
         savedClip('flute', title: 'Flute by the river', isAudio: true),
       ],
     );
-    viewModel = LibraryViewModel(repository: repo);
   });
 
   Future<void> showLibrary(
@@ -34,6 +33,8 @@ void main() {
     double textScale = 1,
     ThemeData? theme,
   }) async {
+    // Created here rather than in setUp, so that it runs on the test's clock.
+    viewModel = LibraryViewModel(repository: repo);
     tester.view
       ..physicalSize = size * 3
       ..devicePixelRatio = 3;
@@ -135,11 +136,19 @@ void main() {
     expect(find.text('You already have this. Watch it'), findsOneWidget);
   });
 
+  testWidgets('starts with instructions instead of an empty search',
+      (tester) async {
+    repo.storedClips = [];
+    await showLibrary(tester);
+    expect(find.text('Your clips will live here'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+  });
+
   testWidgets('explains the servers', (tester) async {
     await showLibrary(tester);
     await tester.tap(find.text('Cloud'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ready to save from Instagram'), findsOneWidget);
+    expect(find.textContaining('Ready for Instagram'), findsOneWidget);
     expect(find.textContaining('start the YouTube server'), findsOneWidget);
   });
 

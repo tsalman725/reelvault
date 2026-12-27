@@ -438,8 +438,7 @@ class LibraryViewModel extends ChangeNotifier {
     if (_isProcessingQueue) return;
     _isProcessingQueue = true;
     while (!_disposed) {
-      final next =
-          _jobs.where((job) => job.status == DownloadJobStatus.queued);
+      final next = _jobs.where((job) => job.status == DownloadJobStatus.queued);
       if (next.isEmpty) break;
       await _runJob(next.first);
     }
@@ -499,8 +498,8 @@ class LibraryViewModel extends ChangeNotifier {
   /// This also wakes up the cloud server, so it is ready when a link is pasted.
   Future<void> checkServers({bool force = false}) async {
     final last = _lastServerCheck;
-    final isRecent = last != null &&
-        DateTime.now().difference(last) < _serverCheckInterval;
+    final isRecent =
+        last != null && DateTime.now().difference(last) < _serverCheckInterval;
     if (isRecent && !force) return;
     _lastServerCheck = DateTime.now();
     await ready;

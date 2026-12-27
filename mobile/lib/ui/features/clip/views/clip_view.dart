@@ -106,8 +106,7 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
           child: ListenableBuilder(
             listenable: widget.viewModel,
             builder: (context, _) {
-              final clip =
-                  widget.viewModel.clipById(widget.clipId) ?? _clip;
+              final clip = widget.viewModel.clipById(widget.clipId) ?? _clip;
               _clip = clip;
               if (clip == null) return const SizedBox.shrink();
               return _buildClip(context, clip);
@@ -212,8 +211,7 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
               children: [
                 const ColoredBox(color: Color(0xFF12202B)),
                 if (!hasFailed) ...[
-                  if (_player.textureId != null)
-                    PlayerPicture(player: _player),
+                  if (_player.textureId != null) PlayerPicture(player: _player),
                   // The first frame is not drawn until the clip is played.
                   if (!_player.hasStarted || _player.textureId == null)
                     ClipCover(

@@ -62,9 +62,9 @@ class SettingsService {
   Future<SavePreferences> loadSavePreferences() async {
     final prefs = await SharedPreferences.getInstance();
     return SavePreferences(
-      option: DownloadOption.values.asNameMap()[
-              prefs.getString(_saveOptionKey)] ??
-          DownloadOption.p1080,
+      option:
+          DownloadOption.values.asNameMap()[prefs.getString(_saveOptionKey)] ??
+              DownloadOption.p1080,
       collection: prefs.getString(_saveCollectionKey),
       savesSharedLinksDirectly: prefs.getBool(_saveSharedDirectlyKey) ?? true,
     );

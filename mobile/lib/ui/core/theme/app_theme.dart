@@ -78,8 +78,7 @@ class AppColors extends ThemeExtension<AppColors> {
   AppColors copyWith() => this;
 
   @override
-  AppColors lerp(AppColors? other, double t) =>
-      t < 0.5 ? this : other ?? this;
+  AppColors lerp(AppColors? other, double t) => t < 0.5 ? this : other ?? this;
 }
 
 class AppTheme {
@@ -127,6 +126,7 @@ class AppTheme {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(12),
     );
+    const normalSpacing = TextStyle(letterSpacing: 0);
     const buttonText = TextStyle(
       fontFamily: 'Archivo',
       fontSize: 17,
@@ -134,6 +134,19 @@ class AppTheme {
     );
 
     return base.copyWith(
+      // Material spaces letters for Roboto, which is too loose for Archivo.
+      textTheme: base.textTheme.merge(
+        const TextTheme(
+          titleMedium: normalSpacing,
+          titleSmall: normalSpacing,
+          bodyLarge: normalSpacing,
+          bodyMedium: normalSpacing,
+          bodySmall: normalSpacing,
+          labelLarge: normalSpacing,
+          labelMedium: normalSpacing,
+          labelSmall: normalSpacing,
+        ),
+      ),
       cardTheme: CardThemeData(
         color: colors.ground,
         elevation: 0,

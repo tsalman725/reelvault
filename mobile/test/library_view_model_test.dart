@@ -150,8 +150,7 @@ void main() {
     });
 
     test('ignore a link that is already in the queue', () async {
-      final vm =
-          await createViewModel(FakeReelRepository(holdDownloads: true));
+      final vm = await createViewModel(FakeReelRepository(holdDownloads: true));
 
       await saveLink(vm, reelA);
       await saveLink(vm, reelA);
@@ -207,8 +206,7 @@ void main() {
     });
 
     test('deletes a clip only once undo is no longer offered', () async {
-      final repo =
-          FakeReelRepository(clips: [savedClip('1'), savedClip('2')]);
+      final repo = FakeReelRepository(clips: [savedClip('1'), savedClip('2')]);
       final vm = await createViewModel(repo);
 
       vm.deleteClip(vm.clips.first);

@@ -228,8 +228,10 @@ class _LibraryViewState extends State<LibraryView> with WidgetsBindingObserver {
   Widget _buildLibrary(BuildContext context) {
     final query = _viewModel.query;
     final clips = _viewModel.visibleClips;
-    final jobs = query.showsEverything ? _viewModel.jobs : const <DownloadJob>[];
+    final jobs =
+        query.showsEverything ? _viewModel.jobs : const <DownloadJob>[];
     final collections = _viewModel.collections;
+    final isLibraryEmpty = _viewModel.clips.isEmpty;
     const side = EdgeInsets.symmetric(horizontal: 16);
 
     return SafeArea(
@@ -241,14 +243,16 @@ class _LibraryViewState extends State<LibraryView> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(16, 10, 10, 0),
             sliver: SliverToBoxAdapter(child: _buildHeader()),
           ),
-          SliverPadding(
-            padding: side.copyWith(top: 8),
-            sliver: SliverToBoxAdapter(child: _buildSearch(context)),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.only(top: 12),
-            sliver: SliverToBoxAdapter(child: _buildFilters(context)),
-          ),
+          if (!isLibraryEmpty) ...[
+            SliverPadding(
+              padding: side.copyWith(top: 8),
+              sliver: SliverToBoxAdapter(child: _buildSearch(context)),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.only(top: 12),
+              sliver: SliverToBoxAdapter(child: _buildFilters(context)),
+            ),
+          ],
           if (query.showsEverything && collections.isNotEmpty)
             SliverPadding(
               padding: const EdgeInsets.only(top: 14),
@@ -262,7 +266,7 @@ class _LibraryViewState extends State<LibraryView> with WidgetsBindingObserver {
           if (clips.isEmpty && jobs.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: _EmptyMessage(isLibraryEmpty: _viewModel.clips.isEmpty),
+              child: _EmptyMessage(isLibraryEmpty: isLibraryEmpty),
             )
           else
             SliverPadding(
@@ -427,7 +431,7 @@ class _CollectionCard extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: 46,
+                width: count > 1 ? 46 : 32,
                 height: 52,
                 child: Stack(
                   children: [
@@ -435,7 +439,7 @@ class _CollectionCard extends StatelessWidget {
                       Positioned(left: 14, top: 0, child: _cover(clips[1])),
                     Positioned(
                       left: 0,
-                      bottom: 0,
+                      bottom: count > 1 ? 0 : 4,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(7),
