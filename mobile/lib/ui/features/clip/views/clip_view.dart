@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../../../domain/models/reel_metadata.dart';
 import '../../../../domain/models/saved_clip.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_sheet.dart';
 import '../../library/view_models/library_view_model.dart';
 import '../../library/views/widgets/clip_cover.dart';
 import '../../library/views/widgets/collection_chooser.dart';
@@ -63,11 +64,9 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
   }
 
   void _move(SavedClip clip) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => MoveClipSheet(
+    showAppSheet(
+      context,
+      (sheetContext) => MoveClipSheet(
         viewModel: widget.viewModel,
         selected: clip.collection,
         onChanged: (name) {
@@ -95,12 +94,7 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: AppTheme.overlayStyle(Theme.of(context).brightness).copyWith(
-        systemNavigationBarIconBrightness:
-            Theme.of(context).brightness == Brightness.light
-                ? Brightness.dark
-                : Brightness.light,
-      ),
+      value: AppTheme.overlayStyle(Theme.of(context).brightness),
       child: Scaffold(
         body: SafeArea(
           child: ListenableBuilder(
@@ -223,15 +217,13 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
                   if (_player.textureId != null)
                     Align(
                       alignment: Alignment.topRight,
-                      child: IconButton(
-                        tooltip: 'Full screen',
-                        color: Colors.white,
-                        icon: const Icon(
-                          Icons.fullscreen_rounded,
-                          size: 30,
-                          shadows: [Shadow(blurRadius: 8)],
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: PlayerButton(
+                          tooltip: 'Full screen',
+                          icon: Icons.fullscreen_rounded,
+                          onPressed: _openFullScreen,
                         ),
-                        onPressed: _openFullScreen,
                       ),
                     ),
                 ] else

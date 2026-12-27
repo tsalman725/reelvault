@@ -118,8 +118,8 @@ class QuickSaveService : Service() {
             if (!isReachable(config.pcUrl)) {
                 return State(
                     Phase.NEEDS_PC,
-                    "YouTube needs your PC",
-                    "Start the YouTube server on it, then open ReelVault."
+                    "Can't find your PC",
+                    "YouTube needs it. Start the server on it, then open ReelVault."
                 )
             }
             config.pcUrl

@@ -163,6 +163,6 @@ class ShareActivity : Activity() {
 
     private companion object {
         val INK = Color.parseColor("#12202B")
-        const val CLOSE_DELAY_MS = 3_500L
+        const val CLOSE_DELAY_MS = 5_000L
     }
 }

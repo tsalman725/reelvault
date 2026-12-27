@@ -42,19 +42,26 @@ class _FullScreenViewState extends State<FullScreenView> {
               children: [
                 Align(
                   alignment: Alignment.topRight,
-                  child: IconButton(
+                  child: PlayerButton(
                     tooltip: 'Leave full screen',
-                    color: Colors.white,
-                    icon: const Icon(
-                      Icons.fullscreen_exit_rounded,
-                      size: 32,
-                      shadows: [Shadow(blurRadius: 8)],
-                    ),
+                    icon: Icons.fullscreen_exit_rounded,
                     onPressed: () => Navigator.maybePop(context),
                   ),
                 ),
                 const Spacer(),
-                PlayerSlider(player: widget.player, color: Colors.white),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: PlayerButton.background,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: PlayerSlider(
+                      player: widget.player,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

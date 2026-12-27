@@ -66,6 +66,35 @@ class PlayerTapArea extends StatelessWidget {
   }
 }
 
+/// A button that stays visible on both bright and dark pictures.
+class PlayerButton extends StatelessWidget {
+  const PlayerButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  static const Color background = Color(0xA612202B);
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: 28),
+      style: IconButton.styleFrom(
+        foregroundColor: Colors.white,
+        backgroundColor: background,
+      ),
+      onPressed: onPressed,
+    );
+  }
+}
+
 class PlayerSlider extends StatelessWidget {
   const PlayerSlider({super.key, required this.player, required this.color});
 

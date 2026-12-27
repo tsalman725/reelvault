@@ -87,8 +87,12 @@ class AppTheme {
   static final ThemeData lightTheme = _build(AppColors.light, Brightness.light);
   static final ThemeData darkTheme = _build(AppColors.dark, Brightness.dark);
 
-  /// The dock is dark in both themes, so the navigation bar icons stay light.
-  static SystemUiOverlayStyle overlayStyle(Brightness brightness) {
+  /// Colors for Android's own bars. The dock is dark in both themes, so the
+  /// navigation buttons [overDock] are always light.
+  static SystemUiOverlayStyle overlayStyle(
+    Brightness brightness, {
+    bool overDock = false,
+  }) {
     final icons =
         brightness == Brightness.light ? Brightness.dark : Brightness.light;
     return SystemUiOverlayStyle(
@@ -96,7 +100,7 @@ class AppTheme {
       statusBarIconBrightness: icons,
       statusBarBrightness: brightness,
       systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarIconBrightness: overDock ? Brightness.light : icons,
       systemNavigationBarContrastEnforced: false,
     );
   }

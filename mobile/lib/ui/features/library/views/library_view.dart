@@ -8,6 +8,7 @@ import '../../../../domain/models/download_job.dart';
 import '../../../../domain/models/library_query.dart';
 import '../../../../domain/models/saved_clip.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/app_sheet.dart';
 import '../../../core/widgets/choice_button.dart';
 import '../../clip/views/clip_view.dart';
 import '../../settings/views/settings_sheet.dart';
@@ -148,14 +149,7 @@ class _LibraryViewState extends State<LibraryView> with WidgetsBindingObserver {
     _viewModel.cancelSaving();
   }
 
-  Future<void> _showSheet(Widget sheet) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => sheet,
-    );
-  }
+  Future<void> _showSheet(Widget sheet) => showAppSheet(context, (_) => sheet);
 
   void _openClip(SavedClip clip) {
     FocusScope.of(context).unfocus();
@@ -192,7 +186,10 @@ class _LibraryViewState extends State<LibraryView> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: AppTheme.overlayStyle(Theme.of(context).brightness),
+      value: AppTheme.overlayStyle(
+        Theme.of(context).brightness,
+        overDock: true,
+      ),
       child: ListenableBuilder(
         listenable: _viewModel,
         builder: (context, _) {

@@ -122,6 +122,26 @@ void main() {
     expect(repo.deletedIds, isEmpty);
   });
 
+  testWidgets('plays a clip on the whole screen', (tester) async {
+    const player = MethodChannel('com.reelvault/player');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      player,
+      (call) async => call.method == 'open'
+          ? {'textureId': 1, 'width': 720, 'height': 1280, 'durationMs': 9000}
+          : null,
+    );
+    await showLibrary(tester);
+    await tester.tap(tile('Last-minute winner'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Full screen'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Leave full screen'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Leave full screen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Last-minute winner'), findsOneWidget);
+  });
+
   testWidgets('opens the clip the share card asks for', (tester) async {
     repo.waitingQuickSaves = [savedClip('shared', title: 'From the card')];
     openRequest = {'clipId': 'shared'};
@@ -146,10 +166,14 @@ void main() {
 
   testWidgets('explains the servers', (tester) async {
     await showLibrary(tester);
+    Brightness? navigationIcons() =>
+        SystemChrome.latestStyle?.systemNavigationBarIconBrightness;
+    expect(navigationIcons(), Brightness.light, reason: 'on the dark dock');
     await tester.tap(find.text('Cloud'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Ready for Instagram'), findsOneWidget);
     expect(find.textContaining('start the YouTube server'), findsOneWidget);
+    expect(navigationIcons(), Brightness.dark, reason: 'on the white sheet');
   });
 
   // A layout that does not fit makes the test fail by itself.
