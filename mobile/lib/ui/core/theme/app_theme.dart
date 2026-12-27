@@ -1,128 +1,200 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../domain/models/reel_metadata.dart';
+
+/// ReelVault's own colors, for what Material's color scheme does not cover.
+class AppColors extends ThemeExtension<AppColors> {
+  const AppColors({
+    required this.ground,
+    required this.surface,
+    required this.soft,
+    required this.ink,
+    required this.mutedInk,
+    required this.accent,
+    required this.dock,
+    required this.dockButton,
+    required this.good,
+    required this.danger,
+    required this.track,
+  });
+
+  static const AppColors light = AppColors(
+    ground: Color(0xFFE3EAEE),
+    surface: Color(0xFFFFFFFF),
+    soft: Color(0xFFCFDAE0),
+    ink: Color(0xFF12202B),
+    mutedInk: Color(0xFF3C4C58),
+    accent: Color(0xFF5B2FE0),
+    dock: Color(0xFF12202B),
+    dockButton: Color(0xFF263845),
+    good: Color(0xFF0B6B5A),
+    danger: Color(0xFFB3201D),
+    track: Color(0xFFBECBD2),
+  );
+
+  static const AppColors dark = AppColors(
+    ground: Color(0xFF0C151C),
+    surface: Color(0xFF1B2A35),
+    soft: Color(0xFF22323D),
+    ink: Color(0xFFEAF1F4),
+    mutedInk: Color(0xFFAFBEC7),
+    accent: Color(0xFF7650F5),
+    dock: Color(0xFF16242E),
+    dockButton: Color(0xFF2C3E4A),
+    good: Color(0xFF45CDAE),
+    danger: Color(0xFFFF8F86),
+    track: Color(0xFF3A4D59),
+  );
+
+  static AppColors of(BuildContext context) =>
+      Theme.of(context).extension<AppColors>()!;
+
+  final Color ground;
+  final Color surface;
+  final Color soft;
+  final Color ink;
+  final Color mutedInk;
+  final Color accent;
+  final Color dock;
+  final Color dockButton;
+  final Color good;
+  final Color danger;
+  final Color track;
+
+  /// The color on a clip's label. White text is readable on all of them.
+  static Color forClip({required ReelPlatform platform, bool isAudio = false}) {
+    if (isAudio) return const Color(0xFF0B7A66);
+    return switch (platform) {
+      ReelPlatform.instagram => const Color(0xFFC2266B),
+      ReelPlatform.facebook => const Color(0xFF1B5FD0),
+      ReelPlatform.youtube => const Color(0xFFC4201D),
+      ReelPlatform.x => const Color(0xFF12202B),
+      ReelPlatform.unknown => const Color(0xFF4A5A66),
+    };
+  }
+
+  @override
+  AppColors copyWith() => this;
+
+  @override
+  AppColors lerp(AppColors? other, double t) =>
+      t < 0.5 ? this : other ?? this;
+}
 
 class AppTheme {
-  static const Color accentPurple = Color(0xFF7C4DFF);
-  static const Color darkBackground = Color(0xFF0E0F14);
-  static const Color darkSurface = Color(0xFF171923);
-  static const Color darkSurfaceHighest = Color(0xFF222534);
+  static const String labelFont = 'Archivo Label';
 
-  static ThemeData get darkTheme {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: accentPurple,
-      brightness: Brightness.dark,
-      surface: darkSurface,
-    ).copyWith(
-      primary: accentPurple,
-      secondary: const Color(0xFF9E7BFF),
-      surfaceContainerHighest: darkSurfaceHighest,
-    );
+  static final ThemeData lightTheme = _build(AppColors.light, Brightness.light);
+  static final ThemeData darkTheme = _build(AppColors.dark, Brightness.dark);
 
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: darkBackground,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: darkBackground,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-      ),
-      cardTheme: CardThemeData(
-        color: darkSurface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFF262938)),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: darkSurfaceHighest,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: accentPurple, width: 1.5),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 14,
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: accentPurple,
-          foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
+  /// The dock is dark in both themes, so the navigation bar icons stay light.
+  static SystemUiOverlayStyle overlayStyle(Brightness brightness) {
+    final icons =
+        brightness == Brightness.light ? Brightness.dark : Brightness.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: icons,
+      statusBarBrightness: brightness,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
     );
   }
 
-  static ThemeData get lightTheme {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: accentPurple,
-      brightness: Brightness.light,
+  static ThemeData _build(AppColors colors, Brightness brightness) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: colors.accent,
+      brightness: brightness,
+    ).copyWith(
+      primary: colors.accent,
+      onPrimary: Colors.white,
+      surface: colors.surface,
+      onSurface: colors.ink,
+      onSurfaceVariant: colors.mutedInk,
+      surfaceContainerHighest: colors.soft,
+      error: colors.danger,
+      outline: colors.track,
+    );
+    final base = ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      fontFamily: 'Archivo',
+      scaffoldBackgroundColor: colors.ground,
+      extensions: [colors],
+    );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+    const buttonText = TextStyle(
+      fontFamily: 'Archivo',
+      fontSize: 17,
+      fontWeight: FontWeight.w700,
     );
 
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFFF6F6FA),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFF6F6FA),
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-      ),
+    return base.copyWith(
       cardTheme: CardThemeData(
-        color: Colors.white,
+        color: colors.ground,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFE5E6F0)),
+        margin: EdgeInsets.zero,
+        shape: shape,
+      ),
+      dividerTheme: const DividerThemeData(color: Colors.transparent),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: colors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
         ),
       ),
+      dialogTheme: DialogThemeData(backgroundColor: colors.surface),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFFF0F1F8),
+        fillColor: colors.ground,
+        hintStyle: TextStyle(color: colors.mutedInk),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: accentPurple, width: 1.5),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.accent, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
+          horizontal: 14,
           vertical: 14,
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: accentPurple,
+          backgroundColor: colors.accent,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+          minimumSize: const Size.fromHeight(56),
+          shape: shape,
+          textStyle: buttonText,
         ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: colors.ink,
+          side: BorderSide(color: colors.track, width: 2),
+          minimumSize: const Size.fromHeight(52),
+          shape: shape,
+          textStyle: buttonText.copyWith(fontSize: 16),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.light.ink,
+        contentTextStyle: const TextStyle(
+          fontFamily: 'Archivo',
+          color: Colors.white,
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+        ),
+        actionTextColor: const Color(0xFFC9B9FF),
+        shape: shape,
       ),
     );
   }

@@ -64,7 +64,7 @@ void main() {
   });
 
   group('ReelMetadata JSON serialization', () {
-    test('parses JSON and formats 1080p quality label and duration', () {
+    test('parses JSON and formats 1080p quality label', () {
       final metadata = ReelMetadata.fromJson({
         'id': 'abc123',
         'platform': 'Instagram',
@@ -79,7 +79,6 @@ void main() {
 
       expect(metadata.platform, ReelPlatform.instagram);
       expect(metadata.qualityLabel, '1080p Full HD');
-      expect(metadata.formattedDuration, '1:05');
 
       final serialized = metadata.toJson();
       expect(serialized['id'], 'abc123');

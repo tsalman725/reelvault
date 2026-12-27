@@ -63,8 +63,7 @@ jobs:
           rm -f test/widget_test.dart
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           mkdir -p android/app/src/main/kotlin/com/reelvault/reelvault
-          cp android_overrides/MainActivity.kt android/app/src/main/kotlin/com/reelvault/reelvault/MainActivity.kt
-          cp android_overrides/DownloadService.kt android/app/src/main/kotlin/com/reelvault/reelvault/DownloadService.kt
+          cp android_overrides/*.kt android/app/src/main/kotlin/com/reelvault/reelvault/
           cp -r android_overrides/res/* android/app/src/main/res/
           python3 android_overrides/patch_gradle.py android/app
 

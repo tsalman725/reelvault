@@ -29,11 +29,13 @@ class DownloadJob {
     required this.id,
     required this.metadata,
     required this.option,
+    this.collection,
   });
 
   final int id;
   final ReelMetadata metadata;
   final DownloadOption option;
+  final String? collection;
 
   DownloadJobStatus status = DownloadJobStatus.queued;
   double? progress;

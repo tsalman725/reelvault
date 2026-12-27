@@ -35,18 +35,46 @@ enum ReelPlatform {
 }
 
 enum DownloadOption {
-  p1080(label: '1080p HD', maxHeight: 1080, isAudio: false),
-  p720(label: '720p HD', maxHeight: 720, isAudio: false),
-  p480(label: '480p SD', maxHeight: 480, isAudio: false),
-  mp3(label: 'MP3 Audio', maxHeight: 0, isAudio: true);
+  p1080(
+    label: '1080p HD',
+    shortLabel: '1080p',
+    hint: 'Best',
+    maxHeight: 1080,
+    isAudio: false,
+  ),
+  p720(
+    label: '720p HD',
+    shortLabel: '720p',
+    hint: 'Good',
+    maxHeight: 720,
+    isAudio: false,
+  ),
+  p480(
+    label: '480p SD',
+    shortLabel: '480p',
+    hint: 'Small',
+    maxHeight: 480,
+    isAudio: false,
+  ),
+  mp3(
+    label: 'MP3 Audio',
+    shortLabel: 'MP3',
+    hint: 'Sound only',
+    maxHeight: 0,
+    isAudio: true,
+  );
 
   const DownloadOption({
     required this.label,
+    required this.shortLabel,
+    required this.hint,
     required this.maxHeight,
     required this.isAudio,
   });
 
   final String label;
+  final String shortLabel;
+  final String hint;
   final int maxHeight;
   final bool isAudio;
 }
@@ -119,13 +147,6 @@ class ReelMetadata {
     };
   }
 
-  String get formattedDuration {
-    if (durationSeconds <= 0) return '0:00';
-    final minutes = durationSeconds ~/ 60;
-    final seconds = durationSeconds % 60;
-    return '$minutes:${seconds.toString().padLeft(2, '0')}';
-  }
-
   static int _parseInt(Object? value) {
     if (value is int) return value;
     if (value is double) return value.round();
@@ -187,4 +208,13 @@ class ReelMetadata {
   static String _cleanTrailingPunctuation(String url) {
     return url.replaceFirst(RegExp(r'[),.;!?]+$'), '');
   }
+}
+
+/// Formats a length as 0:32 or 1:02:09.
+String formatDuration(int totalSeconds) {
+  final hours = totalSeconds ~/ 3600;
+  final minutes = totalSeconds ~/ 60 % 60;
+  final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+  if (hours == 0) return '$minutes:$seconds';
+  return '$hours:${minutes.toString().padLeft(2, '0')}:$seconds';
 }

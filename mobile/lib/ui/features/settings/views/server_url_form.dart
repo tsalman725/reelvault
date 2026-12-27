@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../home/view_models/home_view_model.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../library/view_models/library_view_model.dart';
 
 class ServerUrlForm extends StatefulWidget {
   const ServerUrlForm({
@@ -43,7 +44,7 @@ class _ServerUrlFormState extends State<ServerUrlForm> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = AppColors.of(context);
     final server = widget.server;
 
     return Column(
@@ -53,6 +54,7 @@ class _ServerUrlFormState extends State<ServerUrlForm> {
           controller: _controller,
           keyboardType: TextInputType.url,
           decoration: InputDecoration(
+            fillColor: colors.surface,
             labelText: widget.label,
             hintText: widget.hint,
             prefixIcon: Icon(widget.icon),
@@ -88,10 +90,13 @@ class _ServerUrlFormState extends State<ServerUrlForm> {
           const SizedBox(height: 10),
           Text(
             server.message!,
-            style: theme.textTheme.bodySmall?.copyWith(
+            style: TextStyle(
+              fontSize: 14,
               color: server.connected
-                  ? const Color(0xFF34D399)
-                  : theme.colorScheme.error,
+                  ? colors.good
+                  : server.isTesting
+                      ? colors.mutedInk
+                      : colors.danger,
             ),
           ),
         ],

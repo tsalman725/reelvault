@@ -10,8 +10,9 @@
 ## 2. Download & Install the Lightweight APK
 1. Open the **Actions** tab in your GitHub repository → download **`ReelVault-arm64-apk`** (~18–22 MB).
 2. Install `app-release.apk` on your Android phone.
-3. Open **Settings** (top-right) → paste your Render URL → tap **Save & Test Connection**.
-4. Paste or share any public Facebook, Instagram, X, or YouTube link → tap **Save Video** (Gallery `Movies/ReelVault`) or **Save Audio Only (MP3)** (`Music/ReelVault`).
+3. Open **Settings** (bottom-left) → **Cloud** → paste your Render URL → tap **Save & Test Connection**. APKs built with the `REELVAULT_SERVER_URL` secret already have it.
+4. Copy a public Facebook, Instagram, X, or YouTube link and tap **Paste a link**. Videos go to the Gallery (`Movies/ReelVault`) and sounds to `Music/ReelVault`.
+5. Or tap **Share → ReelVault** in another app. A small card saves the video without opening ReelVault, using your last choices. Turn this off under **Settings → Saving**.
 
 ## 3. When Instagram Reels Fail
 - **Check the server:** open `https://YOUR-SERVICE.onrender.com/health`. `impersonation_available` must be `true`; without it Instagram blocks most anonymous requests.

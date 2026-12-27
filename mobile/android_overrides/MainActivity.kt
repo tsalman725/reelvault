@@ -1,64 +1,89 @@
 package com.reelvault.reelvault
 
 import android.Manifest
-import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileInputStream
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
-    private val shareChannelName = "com.reelvault/share"
-    private val mediaChannelName = "com.reelvault/media"
-    private val backgroundChannelName = "com.reelvault/background"
-
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var shareChannel: MethodChannel? = null
-    private var pendingSharedText: String? = null
+    private var openChannel: MethodChannel? = null
+    private var playerBridge: PlayerBridge? = null
+    private var pendingLink: String? = null
+    private var pendingClipId: String? = null
     private var askedForNotifications = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleShareIntent(intent, notifyFlutter = false)
+        // Reopening from the recent apps list delivers the old intent again.
+        val isReplay = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !isReplay) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent, notifyFlutter = true)
+        handleIntent(intent)
+        // Flutter is already running, so tell it to collect what was just stored.
+        openChannel?.invokeMethod("onOpenRequest", null)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-
-        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannelName)
-        shareChannel?.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "getInitialSharedText" -> {
-                    val text = pendingSharedText
-                    pendingSharedText = null
-                    result.success(text)
-                }
-                else -> result.notImplemented()
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        setUpOpenChannel(messenger)
+        setUpBackgroundChannel(messenger)
+        setUpLibraryChannel(messenger)
+        MethodChannel(messenger, "com.reelvault/media").setMethodCallHandler(::handleMediaCall)
+        playerBridge = PlayerBridge(applicationContext, flutterEngine.renderer, messenger) { on ->
+            if (on) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+    }
 
-        val backgroundChannel =
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backgroundChannelName)
-        backgroundChannel.setMethodCallHandler { call, result ->
+    private fun handleIntent(intent: Intent) {
+        intent.getStringExtra(EXTRA_CLIP_ID)?.let { pendingClipId = it }
+        if (intent.action == Intent.ACTION_SEND) {
+            pendingLink = intent.getStringExtra(Intent.EXTRA_TEXT)
+        }
+    }
+
+    /** Links and clips that another screen asked the app to open. */
+    private fun setUpOpenChannel(messenger: BinaryMessenger) {
+        openChannel = MethodChannel(messenger, "com.reelvault/open").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "takeRequest") {
+                    result.success(mapOf("link" to pendingLink, "clipId" to pendingClipId))
+                    pendingLink = null
+                    pendingClipId = null
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun setUpBackgroundChannel(messenger: BinaryMessenger) {
+        val channel = MethodChannel(messenger, "com.reelvault/background")
+        channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
                     "show" -> {
@@ -86,96 +111,99 @@ class MainActivity : FlutterActivity() {
             }
         }
         DownloadService.onCancelRequested = {
-            backgroundChannel.invokeMethod("onCancelRequested", null)
+            channel.invokeMethod("onCancelRequested", null)
         }
+    }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, mediaChannelName)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "saveMedia" -> {
-                        val sourcePath = call.argument<String>("sourcePath")
-                        val displayName = call.argument<String>("displayName")
-                        val isAudio = call.argument<Boolean>("isAudio") ?: false
-                        if (sourcePath.isNullOrBlank() || displayName.isNullOrBlank()) {
-                            result.error("INVALID_ARGS", "sourcePath and displayName are required.", null)
-                            return@setMethodCallHandler
-                        }
-                        executor.execute {
-                            try {
-                                val contentUri = saveToMediaStore(File(sourcePath), displayName, isAudio)
-                                mainHandler.post { result.success(contentUri) }
-                            } catch (e: Throwable) {
-                                mainHandler.post {
-                                    result.error("SAVE_FAILED", e.message ?: "Failed to save media.", null)
-                                }
-                            }
-                        }
-                    }
-
-                    "openMedia" -> {
-                        val uriString = call.argument<String>("uri")
-                        val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
-                        if (uriString.isNullOrBlank()) {
-                            result.error("INVALID_URI", "Media URI is required.", null)
-                            return@setMethodCallHandler
-                        }
-                        try {
-                            val uri = Uri.parse(uriString)
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, mimeType)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            startActivity(Intent.createChooser(intent, "Open with"))
-                            result.success(true)
-                        } catch (e: Throwable) {
-                            result.error("OPEN_FAILED", e.message ?: "Could not open file.", null)
-                        }
-                    }
-
-                    "shareMedia" -> {
-                        val uriString = call.argument<String>("uri")
-                        val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
-                        if (uriString.isNullOrBlank()) {
-                            result.error("INVALID_URI", "Media URI is required.", null)
-                            return@setMethodCallHandler
-                        }
-                        try {
-                            val uri = Uri.parse(uriString)
-                            val intent = Intent(Intent.ACTION_SEND).apply {
-                                type = mimeType
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            startActivity(Intent.createChooser(intent, "Share via"))
-                            result.success(true)
-                        } catch (e: Throwable) {
-                            result.error("SHARE_FAILED", e.message ?: "Could not share file.", null)
-                        }
-                    }
-
-                    "deleteMedia" -> {
-                        val uriString = call.argument<String>("uri")
-                        if (uriString.isNullOrBlank()) {
-                            result.success(true)
-                            return@setMethodCallHandler
-                        }
-                        executor.execute {
-                            runCatching {
-                                val uri = Uri.parse(uriString)
-                                if (uri.scheme == "content") {
-                                    applicationContext.contentResolver.delete(uri, null, null)
-                                } else {
-                                    File(uri.path ?: uriString).delete()
-                                }
-                            }
-                            mainHandler.post { result.success(true) }
-                        }
-                    }
-
-                    else -> result.notImplemented()
+    private fun setUpLibraryChannel(messenger: BinaryMessenger) {
+        MethodChannel(messenger, "com.reelvault/library").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "describe" -> inBackground(result, "DESCRIBE_FAILED") {
+                    MediaFiles.describe(
+                        applicationContext,
+                        Uri.parse(call.argument<String>("uri").orEmpty()),
+                        call.argument<String>("coverPath")?.let { File(it) }
+                    )
                 }
+                "configureQuickSave" -> {
+                    QuickSaveStore.saveConfig(applicationContext, call.arguments as Map<*, *>)
+                    result.success(null)
+                }
+                "quickSaves" -> result.success(QuickSaveStore.records(applicationContext))
+                "removeQuickSaves" -> {
+                    val ids = call.argument<List<String>>("ids").orEmpty()
+                    QuickSaveStore.removeRecords(applicationContext, ids)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun handleMediaCall(call: MethodCall, result: MethodChannel.Result) {
+        val uri = Uri.parse(call.argument<String>("uri").orEmpty())
+        val mimeType = call.argument<String>("mimeType") ?: "video/mp4"
+        when (call.method) {
+            "saveMedia" -> inBackground(result, "SAVE_FAILED") {
+                MediaFiles.save(
+                    applicationContext,
+                    File(call.argument<String>("sourcePath").orEmpty()),
+                    call.argument<String>("displayName").orEmpty(),
+                    call.argument<Boolean>("isAudio") ?: false
+                )
+            }
+            "openMedia" -> startChooser(result, "Open with") {
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mimeType)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            "shareMedia" -> startChooser(result, "Share via") {
+                Intent(Intent.ACTION_SEND)
+                    .setType(mimeType)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            "deleteMedia" -> inBackground(result, "DELETE_FAILED") {
+                // A clip that is already gone counts as deleted.
+                runCatching {
+                    if (uri.scheme == "content") {
+                        contentResolver.delete(uri, null, null)
+                    } else {
+                        File(uri.path.orEmpty()).delete()
+                    }
+                }
+                true
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun startChooser(
+        result: MethodChannel.Result,
+        title: String,
+        createIntent: () -> Intent
+    ) {
+        try {
+            startActivity(Intent.createChooser(createIntent(), title))
+            result.success(true)
+        } catch (e: RuntimeException) {
+            result.error("OPEN_FAILED", e.message ?: "Could not open the file.", null)
+        }
+    }
+
+    private fun inBackground(
+        result: MethodChannel.Result,
+        errorCode: String,
+        work: () -> Any?
+    ) {
+        executor.execute {
+            try {
+                val value = work()
+                mainHandler.post { result.success(value) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error(errorCode, e.message, null) }
+            }
+        }
     }
 
     /** The progress notification needs permission on Android 13+. Downloads work without it. */
@@ -188,79 +216,33 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun handleShareIntent(intent: Intent?, notifyFlutter: Boolean) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!sharedText.isNullOrBlank()) {
-                if (notifyFlutter && shareChannel != null) {
-                    mainHandler.post {
-                        shareChannel?.invokeMethod("onSharedText", sharedText)
-                    }
-                } else {
-                    pendingSharedText = sharedText
-                }
-            }
-        }
-    }
-
-    private fun saveToMediaStore(sourceFile: File, displayName: String, isAudio: Boolean): String {
-        if (!sourceFile.exists()) {
-            throw IllegalStateException("Downloaded file not found.")
-        }
-        val mimeType = if (isAudio) "audio/mpeg" else "video/mp4"
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val collection = if (isAudio) {
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            }
-            val relativePath = if (isAudio) {
-                "${Environment.DIRECTORY_MUSIC}/ReelVault"
-            } else {
-                "${Environment.DIRECTORY_MOVIES}/ReelVault"
-            }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val resolver = applicationContext.contentResolver
-            val uri = resolver.insert(collection, values)
-                ?: throw IllegalStateException("Could not create media entry in $relativePath.")
-
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(sourceFile).use { input ->
-                    input.copyTo(out)
-                }
-            } ?: throw IllegalStateException("Could not write downloaded file.")
-
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return uri.toString()
-        } else {
-            val baseDir = Environment.getExternalStoragePublicDirectory(
-                if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
-            )
-            val destDir = File(baseDir, "ReelVault")
-            if (!destDir.exists()) destDir.mkdirs()
-            val destFile = File(destDir, displayName)
-            sourceFile.copyTo(destFile, overwrite = true)
-            return Uri.fromFile(destFile).toString()
-        }
-    }
-
     override fun onDestroy() {
-        // Downloads run in this activity's Flutter engine, so they end with it.
+        // Queued downloads run in this activity's Flutter engine, so they end with it.
+        // Links saved by QuickSaveService are not affected.
         DownloadService.onCancelRequested = null
         DownloadService.stop(applicationContext)
+        playerBridge?.dispose()
+        playerBridge = null
+        openChannel = null
         executor.shutdown()
         super.onDestroy()
     }
 
-    private companion object {
-        const val NOTIFICATION_PERMISSION_REQUEST = 1
+    companion object {
+        private const val NOTIFICATION_PERMISSION_REQUEST = 1
+        private const val EXTRA_CLIP_ID = "com.reelvault.extra.CLIP_ID"
+
+        /** Opens the app at a saved clip. */
+        fun openClip(context: Context, clipId: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_CLIP_ID, clipId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        /** Opens the app with a link ready to save. */
+        fun openLink(context: Context, text: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(Intent.ACTION_SEND)
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

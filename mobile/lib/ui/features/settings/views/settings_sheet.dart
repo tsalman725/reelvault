@@ -1,178 +1,184 @@
 import 'package:flutter/material.dart';
 
-import '../../home/view_models/home_view_model.dart';
+import '../../../../domain/models/reel_metadata.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/choice_button.dart';
+import '../../library/view_models/library_view_model.dart';
+import '../../library/views/widgets/save_sheet.dart';
 import 'server_url_form.dart';
 
-class SettingsSheet extends StatefulWidget {
+class SettingsSheet extends StatelessWidget {
   const SettingsSheet({
     super.key,
     required this.viewModel,
-    required this.currentThemeMode,
+    required this.themeMode,
     required this.onThemeModeChanged,
   });
 
-  final HomeViewModel viewModel;
-  final ThemeMode currentThemeMode;
+  final LibraryViewModel viewModel;
+  final ValueNotifier<ThemeMode> themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
 
   @override
-  State<SettingsSheet> createState() => _SettingsSheetState();
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          22,
+          16,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([viewModel, themeMode]),
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Settings',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 20),
+              const _Heading('Appearance'),
+              _buildChoices(
+                values: const {
+                  ThemeMode.light: 'Light',
+                  ThemeMode.dark: 'Dark',
+                  ThemeMode.system: 'Same as phone',
+                },
+                selected: themeMode.value,
+                onChanged: onThemeModeChanged,
+              ),
+              const SizedBox(height: 22),
+              const _Heading('Saving'),
+              _buildChoices(
+                values: {
+                  for (final option in DownloadOption.values)
+                    option: option.shortLabel,
+                },
+                selected: viewModel.preferences.option,
+                onChanged: viewModel.chooseOption,
+              ),
+              const SizedBox(height: 6),
+              SharedLinksSwitch(viewModel: viewModel),
+              const SizedBox(height: 16),
+              const _Heading('Servers'),
+              _ServerCard(
+                icon: Icons.cloud_outlined,
+                title: 'Cloud',
+                subtitle: 'For Instagram, Facebook and X',
+                isInitiallyOpen: viewModel.mainServer.url.isEmpty,
+                children: [
+                  ServerUrlForm(
+                    server: viewModel.mainServer,
+                    label: 'Server address',
+                    hint: 'https://your-service.onrender.com',
+                    icon: Icons.cloud_outlined,
+                    onSave: viewModel.saveAndTestMainServer,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _ServerCard(
+                icon: Icons.computer_rounded,
+                title: 'PC',
+                subtitle: 'For YouTube',
+                children: [
+                  Text(
+                    'Start the YouTube server on your PC and connect your '
+                    'phone to the same Wi-Fi. ReelVault then finds your PC '
+                    'by itself, even if its address changes.',
+                    style: TextStyle(color: AppColors.of(context).mutedInk),
+                  ),
+                  const SizedBox(height: 14),
+                  ServerUrlForm(
+                    server: viewModel.youtubeServer,
+                    label: 'PC address',
+                    hint: '192.168.0.10:18765',
+                    icon: Icons.computer_rounded,
+                    onSave: viewModel.saveAndTestYoutubeServer,
+                    onFind: viewModel.findYoutubeServer,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChoices<T>({
+    required Map<T, String> values,
+    required T selected,
+    required ValueChanged<T> onChanged,
+  }) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final MapEntry(key: value, value: label) in values.entries)
+          ChoiceButton(
+            label: label,
+            isSelected: value == selected,
+            onPressed: () => onChanged(value),
+          ),
+      ],
+    );
+  }
 }
 
-class _SettingsSheetState extends State<SettingsSheet> {
-  late ThemeMode _selectedMode;
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
 
-  @override
-  void initState() {
-    super.initState();
-    _selectedMode = widget.currentThemeMode;
-  }
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        text,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 12, 20, 24 + bottomInset),
-        child: ListenableBuilder(
-          listenable: widget.viewModel,
-          builder: (context, _) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: colorScheme.onSurfaceVariant.withAlpha(90),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Settings',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Appearance',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<ThemeMode>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        label: Text('Dark'),
-                        icon: Icon(Icons.dark_mode_outlined),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        label: Text('Light'),
-                        icon: Icon(Icons.light_mode_outlined),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.system,
-                        label: Text('Auto'),
-                        icon: Icon(Icons.brightness_auto_outlined),
-                      ),
-                    ],
-                    selected: {_selectedMode},
-                    onSelectionChanged: (selection) {
-                      final next = selection.first;
-                      setState(() => _selectedMode = next);
-                      widget.onThemeModeChanged(next);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Card(
-                  margin: EdgeInsets.zero,
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    initiallyExpanded: widget.viewModel.mainServer.url.isEmpty,
-                    leading: const Icon(Icons.tune_rounded),
-                    title: const Text(
-                      'Advanced',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      widget.viewModel.mainServer.url.isEmpty
-                          ? 'Backend server not set'
-                          : 'Custom backend server configuration',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    children: [
-                      const SizedBox(height: 6),
-                      ServerUrlForm(
-                        server: widget.viewModel.mainServer,
-                        label: 'Backend Server URL',
-                        hint: 'https://your-service.onrender.com',
-                        icon: Icons.cloud_outlined,
-                        onSave: widget.viewModel.saveAndTestMainServer,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Card(
-                  margin: EdgeInsets.zero,
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    leading: const Icon(Icons.smart_display_outlined),
-                    title: const Text(
-                      'YouTube',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      widget.viewModel.youtubeServer.url.isEmpty
-                          ? 'Finds the YouTube server on your PC'
-                          : 'Using the server on your PC',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    children: [
-                      Text(
-                        'Start the YouTube server on your PC and connect your '
-                        'phone to the same Wi-Fi. ReelVault then finds your PC '
-                        'by itself, even if its address changes.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      ServerUrlForm(
-                        server: widget.viewModel.youtubeServer,
-                        label: 'PC Server Address',
-                        hint: '192.168.0.10:18765',
-                        icon: Icons.computer_rounded,
-                        onSave: widget.viewModel.saveAndTestYoutubeServer,
-                        onFind: widget.viewModel.findYoutubeServer,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
+class _ServerCard extends StatelessWidget {
+  const _ServerCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.children,
+    this.isInitiallyOpen = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+  final bool isInitiallyOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        initiallyExpanded: isInitiallyOpen,
+        iconColor: colors.ink,
+        collapsedIconColor: colors.ink,
+        textColor: colors.ink,
+        leading: Icon(icon, color: colors.ink),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w700),
         ),
+        subtitle: Text(subtitle, style: TextStyle(color: colors.mutedInk)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        children: children,
       ),
     );
   }
