@@ -118,3 +118,22 @@ jobs:
           name: ReelVault-arm64-apk
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      # An Android emulator on a PC cannot run the phone build. Only for testing changes.
+      - name: Build APK for an emulator (x86_64)
+        if: github.ref != 'refs/heads/main'
+        working-directory: mobile
+        env:
+          DEFAULT_SERVER_URL: ${{ secrets.REELVAULT_SERVER_URL }}
+          REELVAULT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          REELVAULT_ABI: x86_64
+        run: flutter build apk --release --target-platform android-x64 --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL"
+
+      - name: Upload emulator APK
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelVault-emulator-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 3

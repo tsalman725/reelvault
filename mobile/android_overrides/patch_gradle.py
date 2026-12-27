@@ -25,8 +25,19 @@ SIGNING_CONFIGS = """    signingConfigs {
             }
         }
     }
+"""
+# Some packages bring files for every processor type, which only waste space.
+SINGLE_ABI = """
+    packaging {
+        jniLibs {
+            val abi = System.getenv("REELVAULT_ABI") ?: "arm64-v8a"
+            excludes += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                .filter { it != abi }
+                .map { "lib/$it/**" }
+        }
+    }
 
-    buildTypes {"""
+"""
 
 
 def patch_kts(content: str) -> str:
@@ -46,7 +57,9 @@ def patch_kts(content: str) -> str:
         raise ValueError(
             "Flutter's build.gradle.kts template changed; update this patch."
         )
-    content = content.replace("    buildTypes {", SIGNING_CONFIGS)
+    content = content.replace(
+        "    buildTypes {", SIGNING_CONFIGS + SINGLE_ABI + "    buildTypes {"
+    )
     return content.replace(DEBUG_SIGNING, RELEASE_SIGNING)
 
 
