@@ -95,7 +95,13 @@ jobs:
         env:
           DEFAULT_SERVER_URL: ${{ secrets.REELVAULT_SERVER_URL }}
           REELVAULT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: flutter build apk --release --target-platform android-arm64 --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL"
+        run: |
+          set -o pipefail
+          if ! flutter build apk --release --target-platform android-arm64 --dart-define="DEFAULT_SERVER_URL=$DEFAULT_SERVER_URL" 2>&1 | tee build.log; then
+            # Show compile errors on the run page, next to the failed step.
+            grep -E '^e: |error:|What went wrong' -A 2 build.log | head -40 | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: Report APK size and signing key
         working-directory: mobile/build/app/outputs/flutter-apk
