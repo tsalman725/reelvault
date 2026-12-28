@@ -214,6 +214,15 @@ class _ClipViewState extends State<ClipView> with WidgetsBindingObserver {
                       fit: BoxFit.contain,
                     ),
                   PlayerTapArea(player: _player),
+                  Positioned(
+                    left: 10,
+                    right: 66,
+                    top: 10,
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: SilentClipLabel(sound: _player.sound),
+                    ),
+                  ),
                   if (_player.textureId != null)
                     Align(
                       alignment: Alignment.topRight,

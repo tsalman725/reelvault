@@ -95,6 +95,45 @@ class PlayerButton extends StatelessWidget {
   }
 }
 
+/// Tells the user why a clip plays silently. Shows nothing for normal clips.
+class SilentClipLabel extends StatelessWidget {
+  const SilentClipLabel({super.key, required this.sound});
+
+  final ClipSound sound;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = switch (sound) {
+      ClipSound.available => null,
+      ClipSound.missing => 'This clip has no sound',
+      ClipSound.unsupported => 'Your phone can’t play this sound',
+    };
+    if (text == null) return const SizedBox.shrink();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: PlayerButton.background,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 7, 13, 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            const Icon(Icons.volume_off_rounded, color: Colors.white, size: 18),
+            Flexible(
+              child: Text(
+                text,
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class PlayerSlider extends StatelessWidget {
   const PlayerSlider({super.key, required this.player, required this.color});
 

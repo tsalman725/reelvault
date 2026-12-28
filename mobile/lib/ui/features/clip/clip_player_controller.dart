@@ -7,6 +7,16 @@ import '../../../domain/models/saved_clip.dart';
 
 enum PlayerStatus { loading, ready, failed }
 
+enum ClipSound {
+  available,
+
+  /// The clip was made or shared without any sound.
+  missing,
+
+  /// There is sound, but this phone cannot play it.
+  unsupported,
+}
+
 /// Plays one clip with Android's own player. See PlayerBridge.kt.
 ///
 /// Android holds one player, so opening a clip replaces whatever was open before.
@@ -37,6 +47,9 @@ class ClipPlayerController extends ChangeNotifier {
   double get aspectRatio => _aspectRatio;
   double _aspectRatio = 9 / 16;
 
+  ClipSound get sound => _sound;
+  ClipSound _sound = ClipSound.available;
+
   Duration get duration => _duration;
   Duration _duration = Duration.zero;
 
@@ -62,6 +75,7 @@ class ClipPlayerController extends ChangeNotifier {
       _textureId = info?['textureId'] as int?;
       if (width > 0 && height > 0) _aspectRatio = width / height;
       _duration = Duration(milliseconds: (info?['durationMs'] as int?) ?? 0);
+      if (info?['hasSound'] == false) _sound = ClipSound.missing;
       _status = PlayerStatus.ready;
     } on PlatformException {
       _status = PlayerStatus.failed;
@@ -117,6 +131,8 @@ class ClipPlayerController extends ChangeNotifier {
         _position = _duration;
       case 'onPaused':
         _stopTicking();
+      case 'onSoundFailed':
+        _sound = ClipSound.unsupported;
       case 'onError':
         _stopTicking();
         _status = PlayerStatus.failed;

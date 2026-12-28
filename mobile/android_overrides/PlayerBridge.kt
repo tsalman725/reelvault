@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.view.Surface
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -32,7 +33,8 @@ class PlayerBridge(
 
     private var session = 0
     private var player: MediaPlayer? = null
-    private var producer: TextureRegistry.SurfaceProducer? = null
+    private var texture: TextureRegistry.SurfaceTextureEntry? = null
+    private var surface: Surface? = null
     private var focusRequest: AudioFocusRequest? = null
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -90,13 +92,20 @@ class PlayerBridge(
                     "textureId" to attachVideo(next),
                     "width" to next.videoWidth,
                     "height" to next.videoHeight,
-                    "durationMs" to next.duration.coerceAtLeast(0)
+                    "durationMs" to next.duration.coerceAtLeast(0),
+                    "hasSound" to hasSound(next)
                 )
             )
         }
         next.setOnCompletionListener {
             keepScreenOn(false)
             channel.invokeMethod("onCompleted", null)
+        }
+        next.setOnInfoListener { _, what, _ ->
+            if (player === next && what == MEDIA_INFO_AUDIO_NOT_PLAYING) {
+                channel.invokeMethod("onSoundFailed", null)
+            }
+            false
         }
         next.setOnErrorListener { _, _, _ ->
             if (player === next) {
@@ -129,21 +138,24 @@ class PlayerBridge(
     /** Returns the texture showing the video, or null for sound-only clips. */
     private fun attachVideo(target: MediaPlayer): Long? {
         if (target.videoWidth <= 0 || target.videoHeight <= 0) return null
-        val next = textures.createSurfaceProducer()
-        next.setSize(target.videoWidth, target.videoHeight)
-        // Flutter can take the surface away while the app is in the background.
-        next.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
-            override fun onSurfaceAvailable() {
-                if (player === target) target.setSurface(next.surface)
-            }
+        // Do not use Flutter's newer SurfaceProducer here. On a real phone it showed some
+        // clips as slanted stripes, though they played fine in the Gallery. A
+        // SurfaceTexture leaves the decoder's memory layout and cropping to Android.
+        val nextTexture = textures.createSurfaceTexture()
+        nextTexture.surfaceTexture()
+            .setDefaultBufferSize(target.videoWidth, target.videoHeight)
+        val nextSurface = Surface(nextTexture.surfaceTexture())
+        target.setSurface(nextSurface)
+        texture = nextTexture
+        surface = nextSurface
+        return nextTexture.id()
+    }
 
-            override fun onSurfaceCleanup() {
-                if (player === target) target.setSurface(null)
-            }
-        })
-        target.setSurface(next.surface)
-        producer = next
-        return next.id()
+    private fun hasSound(target: MediaPlayer): Boolean = try {
+        target.trackInfo.any { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO }
+    } catch (e: RuntimeException) {
+        // Some phones cannot list tracks. Say nothing rather than something wrong.
+        true
     }
 
     private fun play() {
@@ -197,8 +209,10 @@ class PlayerBridge(
     fun release() {
         player?.release()
         player = null
-        producer?.release()
-        producer = null
+        surface?.release()
+        surface = null
+        texture?.release()
+        texture = null
         abandonFocus()
         keepScreenOn(false)
     }
@@ -206,5 +220,10 @@ class PlayerBridge(
     fun dispose() {
         release()
         channel.setMethodCallHandler(null)
+    }
+
+    private companion object {
+        /** MediaPlayer.MEDIA_INFO_AUDIO_NOT_PLAYING, which needs a newer Android to name. */
+        const val MEDIA_INFO_AUDIO_NOT_PLAYING = 804
     }
 }

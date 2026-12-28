@@ -10,10 +10,12 @@ void main() {
   const channel = MethodChannel('com.reelvault/player');
   final calls = <MethodCall>[];
   var canPlay = true;
+  var hasSound = true;
 
   setUp(() {
     calls.clear();
     canPlay = true;
+    hasSound = true;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       if (call.method == 'open') {
@@ -23,6 +25,7 @@ void main() {
           'width': 720,
           'height': 1280,
           'durationMs': 30000,
+          'hasSound': hasSound,
         };
       }
       return call.method == 'position' ? 1500 : null;
@@ -63,6 +66,21 @@ void main() {
     final seek = calls.lastWhere((call) => call.method == 'seek');
     expect(seek.arguments, {'positionMs': 0});
     player.dispose();
+  });
+
+  test('tells silent clips from sound the phone cannot play', () async {
+    final normal = ClipPlayerController();
+    await normal.open(savedClip('1'));
+    expect(normal.sound, ClipSound.available);
+    await sendEvent('onSoundFailed');
+    expect(normal.sound, ClipSound.unsupported);
+    normal.dispose();
+
+    hasSound = false;
+    final silent = ClipPlayerController();
+    await silent.open(savedClip('2'));
+    expect(silent.sound, ClipSound.missing);
+    silent.dispose();
   });
 
   test('reports a clip that cannot be played', () async {

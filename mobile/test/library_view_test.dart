@@ -127,12 +127,19 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       player,
       (call) async => call.method == 'open'
-          ? {'textureId': 1, 'width': 720, 'height': 1280, 'durationMs': 9000}
+          ? {
+              'textureId': 1,
+              'width': 720,
+              'height': 1280,
+              'durationMs': 9000,
+              'hasSound': false,
+            }
           : null,
     );
     await showLibrary(tester);
     await tester.tap(tile('Last-minute winner'));
     await tester.pumpAndSettle();
+    expect(find.text('This clip has no sound'), findsOneWidget);
     await tester.tap(find.byTooltip('Full screen'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Leave full screen'), findsOneWidget);
